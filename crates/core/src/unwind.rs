@@ -211,13 +211,7 @@ impl Walker<'_> {
             }
             None => shape.s0.map_or(Some(at.s0), saved),
         };
-        Some(Context {
-            pc: shape.ra.map_or(ra, saved)?,
-            sp,
-            s0: s0?,
-            ra: None,
-            t6: at.t6,
-        })
+        Some(Context { pc: shape.ra.map_or(ra, saved)?, sp, s0: s0?, ra: None, t6: at.t6 })
     }
 
     /// Reads the code of a function up to `target`, along every path until one
