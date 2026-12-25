@@ -185,6 +185,36 @@ test('a breakpoint can be reached backwards', async () => {
   await page.context().close();
 });
 
+test('a long search shows where it is and can be stopped', async () => {
+  const page = await open();
+  await booted(page);
+  await command(page, 'i=0; while [ $i -lt 20000 ]; do i=$((i+1)); done; echo over', /^over$/);
+  await clickOn(page, 'over');
+  await page.locator('#headline', { hasText: 'sends “o”' }).waitFor();
+  const from = await step(page);
+
+  // Written once at boot, next to a clock that changes all the time.
+  await page.locator('#tab-memory').click();
+  await page.locator('#address').fill('hrtimer_bases');
+  await page.locator('#memory form button').click();
+  await page.locator('#memory .detail button').first().click();
+  const reached = async () => {
+    const text = await page.locator('#status').textContent();
+    return Number(text.match(/^Searching the past, now at instruction ([\d,]+)/)?.[1].replace(/,/g, ''));
+  };
+  await page.locator('#transport [data-action="pause"]').waitFor();
+  await page.waitForTimeout(200);
+  const first = await reached();
+  await page.waitForTimeout(200);
+  assert.ok((await reached()) < first && first < from, `from ${from}, then ${first}`);
+
+  await press(page, 'pause');
+  await page.locator('#transport [data-action="play"]').waitFor();
+  assert.equal(await step(page), from);
+  assert.deepEqual(page.errors, []);
+  await page.context().close();
+});
+
 test('a link reproduces the instant it was made at', async () => {
   const page = await open();
   await booted(page);

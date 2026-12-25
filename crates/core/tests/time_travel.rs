@@ -12,12 +12,15 @@ use std::collections::HashMap;
 const LENGTH: u64 = 24 * EPOCH + 1234;
 const BUDGET: usize = 64 << 20;
 
-/// Records a program while typing at random moments.
+/// Records a program while typing at random moments, a third of them where a
+/// snapshot may be.
 fn record(seed: u64, budget: usize) -> Tape {
     let mut rng = Rng(seed ^ 0xabcd);
     let mut tape = Tape::new(program(seed), budget);
     while tape.end() < LENGTH {
-        tape.run((tape.end() + rng.below(3 * EPOCH)).min(LENGTH), false);
+        let next = tape.end() + rng.below(3 * EPOCH);
+        let boundary = next.next_multiple_of(EPOCH);
+        tape.run(if rng.below(3) == 0 { boundary } else { next }.min(LENGTH), false);
         if tape.end() < LENGTH {
             tape.type_bytes(&[rng.next() as u8]);
         }
@@ -50,6 +53,7 @@ fn the_programs_exercise_what_they_should() {
     let state = &tape.machine().state;
     assert_eq!(state.halted, None);
     assert!(state.x[24] > 100, "timer interrupts: {}", state.x[24]);
+    assert!(state.x[1] > 1000 && state.x[2] > 100, "code that changes: {:?}", &state.x[1..3]);
     assert!(state.slept > 0, "wfi moved the clock");
     assert!(tape.sent(0).count() > 1000, "characters printed");
     assert!(state.input.len() < 8, "typed characters were read");
@@ -145,13 +149,14 @@ fn last_writer_and_last_result_match_a_brute_force_scan() {
     let mut results = [None; 32];
     for step in 0..end {
         let machine = scan.machine();
-        // An interrupt takes the step of the instruction it displaces.
         let pc = machine.state.pc;
         let store = written(machine);
         let insn = machine.peek_insn(pc);
         scan.run(step + 1, false);
         let state = &scan.machine().state;
-        if state.scause >> 63 != 0 && state.sepc == pc && state.pc == state.stvec {
+        // An interrupt takes the step of the instruction it displaces, and one
+        // that faults does nothing.
+        if state.sepc == pc && state.pc == state.stvec {
             continue;
         }
         if let Some((pa, size)) = store {
@@ -169,8 +174,18 @@ fn last_writer_and_last_result_match_a_brute_force_scan() {
     tape.go_to(end);
     let here = tape.machine().digest();
     let mut rng = Rng(8);
-    for _ in 0..40 {
-        let pa = DATA + rng.below(DATA_SIZE);
+    let mut addresses: Vec<u64> = (0..40).map(|_| DATA + rng.below(DATA_SIZE)).collect();
+    // Few of those are written after the last snapshot, or just before it.
+    let mut latest: Vec<(u64, u64)> = writers
+        .iter()
+        .filter(|(pa, _)| (DATA..DATA + DATA_SIZE).contains(pa))
+        .map(|(&pa, &step)| (step, pa))
+        .collect();
+    latest.sort();
+    addresses.extend(latest.iter().rev().take(20).map(|&(_, pa)| pa));
+    let snapshot = latest.partition_point(|&(step, _)| step < 6 * EPOCH);
+    addresses.extend(latest[snapshot - 10..snapshot + 10].iter().map(|&(_, pa)| pa));
+    for pa in addresses {
         assert_eq!(tape.find(Query::Write { pa, len: 1 }), writers.get(&pa).copied(), "{pa:#x}");
     }
     for (register, &expected) in results.iter().enumerate().skip(1) {

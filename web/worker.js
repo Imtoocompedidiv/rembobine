@@ -190,6 +190,7 @@ function report() {
     mode,
     halted,
     step: origin ?? machine.step,
+    reached: machine.step,
     end: machine.end,
     clock: machine.clock,
     takes,

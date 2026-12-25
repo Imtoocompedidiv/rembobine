@@ -114,7 +114,7 @@ function status() {
     return t.pointed(characterName(terminal.bytes[pointed]), count(terminal.steps[pointed]));
   }
   if (machine.mode === 'starting') return '';
-  if (machine.mode === 'search') return t.searching(count(machine.step));
+  if (machine.mode === 'search') return t.searching(count(machine.reached));
   if (machine.mode === 'play') return t.playing;
   if (instant && shown < machine.end) return t.past;
   if (machine.halted) return t.halted;
@@ -281,8 +281,8 @@ async function type(bytes) {
 async function search(parameters, found, absent) {
   remember(true);
   const value = await ask('search', parameters);
+  if (!value?.found) trail.pop();
   if (!value) return;
-  if (!value.found) trail.pop();
   arrived(value, value.found ? found(count(value.from - value.instant.step)) : absent);
   byId('headline').scrollIntoView({ block: 'nearest' });
 }
@@ -379,12 +379,15 @@ async function playAgain() {
 function drawTransport() {
   const step = here();
   const past = step < machine.end;
+  // A search is stopped with the same key as the live machine.
+  const searching = machine.mode === 'search';
+  const stoppable = searching || (!instant && !machine.halted);
   const usable = {
     start: step > 0,
     previousBreakpoint: breakpoints > 0 && step > 0,
     previousCharacter: terminal.length > 0 && terminal.steps[0] < step,
     stepBack: step > 0,
-    pause: !instant && !machine.halted,
+    pause: stoppable,
     play: Boolean(instant) && !(machine.halted && !past),
     stepForward: Boolean(instant) && past,
     nextCharacter: Boolean(instant) && nextCharacterExists(step),
@@ -394,9 +397,10 @@ function drawTransport() {
   for (const button of byId('transport').children) {
     const { action } = button.dataset;
     button.disabled = !usable[action];
-    button.querySelector('span').textContent = t.buttons[action];
-    if (action === 'pause') button.hidden = Boolean(instant);
-    if (action === 'play') button.hidden = !instant;
+    const label = action === 'pause' && searching ? 'stopSearch' : action;
+    button.querySelector('span').textContent = t.buttons[label];
+    if (action === 'pause') button.hidden = Boolean(instant) && !searching;
+    if (action === 'play') button.hidden = !instant || searching;
   }
 }
 

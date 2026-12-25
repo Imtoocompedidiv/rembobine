@@ -8,8 +8,11 @@ use rng::Rng;
 
 pub const RAM: usize = 2 << 20;
 const BASE: u64 = 0x8000_0000;
-/// Page tables, scratch data and the two pages behind the remapped window.
 const TABLES: u64 = BASE + 0x10_0000;
+/// Two pages that a window shows in turn, each with a short function.
+const BEHIND: u64 = BASE + 0x10_4000;
+const FUNCTION: i32 = 0x40;
+/// Data that ordinary loads and stores work on.
 pub const DATA: u64 = BASE + 0x11_0000;
 pub const DATA_SIZE: u64 = 0x2_0000;
 const WINDOW: u64 = 0x4000_0000;
@@ -65,11 +68,16 @@ const PATCH_FLIP_REG: u32 = 23;
 const TICKS_REG: u32 = 24;
 const TYPED_REG: u32 = 25;
 
+/// Sums of what the code that changes adds. Nothing else writes them, so that
+/// one wrong instruction shows for ever after.
+const CALLED_REG: u32 = 1;
+const PATCHED_REG: u32 = 2;
+
 /// A supervisor program that never ends. On top of random arithmetic, loads
-/// and stores it takes timer interrupts, prints, reads the console, sleeps,
-/// rewrites its own code, and reads through a window whose page table entry it
-/// changes without flushing the TLB: which page it sees then depends on what
-/// the TLB remembers.
+/// and stores it takes interrupts and faults, prints, reads the console, sleeps,
+/// rewrites its own code, and reads, writes and calls through a window whose
+/// page table entry it changes without flushing the TLB: which page it reaches
+/// then depends on what the TLB remembers.
 pub fn program(seed: u64) -> Machine {
     let mut rng = Rng(seed);
     let mut a = Asm::default();
@@ -88,11 +96,21 @@ pub fn program(seed: u64) -> Machine {
         (TABLES + 2 * 8, ppn(BASE) | leaf),
         (TABLES + 8, ppn(l1) | 1),
         (l1, ppn(l0) | 1),
-        (l0, ppn(DATA) | leaf),
+        (l0, ppn(BEHIND) | leaf),
     ] {
         a.li(5, at);
         a.li(PTE_REG, value);
         a.store(3, PTE_REG, 0, 5);
+    }
+    for page in 0..2 {
+        a.li(5, BEHIND + page * 0x1000 + FUNCTION as u64);
+        // It adds 1 or 3 and returns to x8.
+        let registers = CALLED_REG << 15 | CALLED_REG << 7;
+        let add = 0x0010_0013 | page << 21 | registers as u64;
+        for (at, word) in [(0, add), (4, 0x0004_0067)] {
+            a.li(6, word);
+            a.store(2, 6, at, 5);
+        }
     }
     a.li(FLIP_REG, ppn(0x1000));
     a.li(ENTRY_REG, l0);
@@ -103,7 +121,8 @@ pub fn program(seed: u64) -> Machine {
     a.r(0, 6, 5, 6, 5, 0x33);
     a.csrw(0x180, 5);
 
-    // Trap handler, skipped on the way: count, rearm the timer, return.
+    // Trap handler, skipped on the way. An interrupt is counted, and the timer
+    // armed again; an instruction that faulted is skipped.
     let arm = |a: &mut Asm| {
         a.store(3, 10, -0x700, DATA_REG);
         a.store(3, 17, -0x6f8, DATA_REG);
@@ -114,12 +133,19 @@ pub fn program(seed: u64) -> Machine {
         a.i(-0x700, DATA_REG, 3, 10, 0x03);
         a.i(-0x6f8, DATA_REG, 3, 17, 0x03);
     };
-    a.jump(4 * 11);
+    const SRET: u32 = 0x1020_0073;
+    a.jump(4 * 17);
     let handler = a.here();
+    a.i(0x142, 0, 2, 3, 0x73); // scause
+    a.branch(5, 3, 0, 4 * 11);
     a.addi(TICKS_REG, TICKS_REG, 1);
     arm(&mut a);
-    a.0.push(0x1020_0073);
-    assert_eq!(a.here(), handler + 10);
+    a.0.push(SRET);
+    a.i(0x141, 0, 2, 3, 0x73); // sepc
+    a.addi(3, 3, 4);
+    a.csrw(0x141, 3);
+    a.0.push(SRET);
+    assert_eq!(a.here(), handler + 16);
 
     a.li(5, BASE + handler as u64 * 4);
     a.csrw(0x105, 5);
@@ -138,7 +164,7 @@ pub fn program(seed: u64) -> Machine {
         let mut pick = || free[rng.below(free.len() as u64) as usize];
         let (rd, rs1, rs2) = (pick(), pick(), pick());
         let near = rng.below(0x700) as i32 & !7;
-        match rng.below(20) {
+        match rng.below(21) {
             0..=5 => a.r([0, 0, 0x20, 1][rng.below(4) as usize], rs2, rs1, 0, rd, 0x33),
             6 => a.r(1, rs2, rs1, rng.below(8) as u32, rd, 0x33),
             7..=8 => a.addi(rd, rs1, rng.below(4096) as i32 - 2048),
@@ -155,11 +181,17 @@ pub fn program(seed: u64) -> Machine {
             16 => a.r(0x04, rs2, DATA_REG, 3, rd, 0x2f), // amoswap.d.aq
             17 => a.branch(rng.below(2) as u32, rs1, rs2, 8),
             18 => {
-                // Remap the window with no flush, then read through it.
+                // Remap the window with no flush, then use it.
                 a.r(0, FLIP_REG, PTE_REG, 4, PTE_REG, 0x33);
                 a.store(3, PTE_REG, 0, ENTRY_REG);
                 a.i(near, WINDOW_REG, 3, rd, 0x03);
+                a.store(3, rs2, 0x400 + (near & 0x1f8), WINDOW_REG);
+                a.i(FUNCTION, WINDOW_REG, 0, 8, 0x67);
+                // One of the pages is also called at its own address.
+                a.li(8, BEHIND);
+                a.i(FUNCTION, 8, 0, 8, 0x67);
             }
+            19 => a.i(near, 0, 3, rd, 0x03), // nothing is mapped at zero
             _ => {
                 a.addi(17, 0, 1);
                 a.i(63, rs1, 7, 10, 0x13);
@@ -170,15 +202,21 @@ pub fn program(seed: u64) -> Machine {
         a.addi(0, 0, 0); // where the skipping branches land at worst
         match n {
             300 => {
-                // Rewrite the next instruction, then run it: addi x7,x7,1
-                // becomes addi x7,x7,3 and back.
+                // Rewrite the next instruction, then run it: what it adds
+                // goes from 1 to 3 and back.
                 a.i(0, PATCH_REG, 2, 10, 0x03);
                 a.r(0, PATCH_FLIP_REG, 10, 4, 10, 0x33);
                 a.store(2, 10, 0, PATCH_REG);
                 let mut setup = Asm::default();
                 setup.li(PATCH_REG, BASE + a.here() as u64 * 4);
                 a.0[patch_setup..patch_setup + 3].copy_from_slice(&setup.0);
-                a.addi(7, 7, 1);
+                a.addi(PATCHED_REG, PATCHED_REG, 1);
+                // The same with its second half alone, after running it, and
+                // from 1 to 5, or the two would always add up to 4.
+                a.addi(PATCHED_REG, PATCHED_REG, 1);
+                a.i(6, PATCH_REG, 5, 10, 0x03);
+                a.i(1 << 6, 10, 4, 10, 0x13);
+                a.store(1, 10, 6, PATCH_REG);
             }
             450 => {
                 a.addi(17, 0, 2);
