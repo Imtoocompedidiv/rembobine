@@ -1,0 +1,4 @@
+export PS1='\w \$ ' HOME=/root TERM=xterm PATH=/usr/local/bin:/usr/bin:/bin:/sbin
+alias ll='ls -l'
+stty cols 80 rows 24
+cd /root

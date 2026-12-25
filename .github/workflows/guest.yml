@@ -1,0 +1,48 @@
+name: guest image
+
+# Builds Linux, BusyBox, musl, the example programs and the riscv-tests from
+# pinned sources, and publishes them with those sources as a release.
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Release tag to create (guest-1, guest-2...); empty for an artifact only
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - name: Toolchains
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends \
+            gcc-riscv64-linux-gnu libc6-dev-riscv64-cross gcc-riscv64-unknown-elf \
+            flex bison bc libelf-dev libssl-dev cpio rsync xz-utils
+      - name: Build
+        run: guest/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: guest
+          path: |
+            guest/out/*.gz
+            guest/out/*.config
+            guest/out/elf.tar.xz
+            guest/out/riscv-tests.tar.xz
+            guest/out/BUILDINFO
+            guest/out/SHA256SUMS
+          retention-days: 14
+      - name: Release
+        if: inputs.release != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release }}
+        run: |
+          gh release create "$TAG" guest/out/* --target "$GITHUB_SHA" \
+            --title "Guest image ${TAG#guest-}" --notes-file guest/RELEASE.md
