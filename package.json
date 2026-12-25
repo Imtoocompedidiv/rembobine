@@ -1,0 +1,17 @@
+{
+  "name": "rembobine",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "guest": "node tools/fetch-guest.mjs",
+    "build": "cargo build --release -p rembobine-wasm --target wasm32-unknown-unknown && node tools/copy-wasm.mjs",
+    "serve": "node tools/serve.mjs",
+    "test": "node --test tests/terminal.test.mjs tests/link.test.mjs tests/wasm.test.mjs",
+    "test:browser": "node --test tests/browser.test.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.58.0"
+  }
+}

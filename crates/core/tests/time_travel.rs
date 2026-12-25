@@ -186,12 +186,12 @@ fn an_instruction_is_found_at_its_last_execution() {
     for _ in 0..10 {
         tape.go_to(EPOCH + rng.below(LENGTH - EPOCH));
         let (step, pc) = (tape.step(), tape.machine().state.pc);
-        let found = tape.find(Query::Execute { pc, sp: None }).expect("the program loops");
+        let found = tape.find(Query::Execute { any_of: vec![pc], sp: None }).expect("the program loops");
         assert!(found < step);
         tape.go_to(found);
         assert_eq!(tape.machine().state.pc, pc);
     }
-    assert_eq!(tape.find(Query::Execute { pc: 0x1234, sp: None }), None);
+    assert_eq!(tape.find(Query::Execute { any_of: vec![0x1234], sp: None }), None);
 }
 
 #[test]

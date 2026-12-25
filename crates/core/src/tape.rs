@@ -179,8 +179,17 @@ impl Tape {
 
     /// All characters sent along a take, in order.
     pub fn sent(&self, take: usize) -> impl Iterator<Item = Sent> + '_ {
+        self.sent_from(take, 0)
+    }
+
+    /// Characters sent along a take, from the `skip`-th on.
+    pub fn sent_from(&self, take: usize, mut skip: usize) -> impl Iterator<Item = Sent> + '_ {
         self.lineage(take).into_iter().flat_map(move |(take, until)| {
-            self.takes[take].sent.iter().copied().take_while(move |sent| sent.step < until)
+            let sent = &self.takes[take].sent;
+            let sent = &sent[..sent.partition_point(|s| s.step < until)];
+            let from = skip.min(sent.len());
+            skip -= from;
+            sent[from..].iter().copied()
         })
     }
 
@@ -274,11 +283,10 @@ impl Tape {
         let pages = std::mem::take(&mut self.machine.pages_written);
         if step <= self.end() {
             if !sent.is_empty() {
-                let mut recorded = self.recorded_from(self.sent_before);
-                if !sent.iter().all(|s| recorded.next() == Some(*s)) {
-                    drop(recorded);
-                    self.divergences += 1;
-                }
+                let mut recorded = self.sent_from(self.current, self.sent_before);
+                let same = sent.iter().all(|s| recorded.next() == Some(*s));
+                drop(recorded);
+                self.divergences += !same as u64;
             }
             self.sent_before += sent.len();
             return;
@@ -296,18 +304,6 @@ impl Tape {
         take.sent.extend(sent);
         take.end = step;
         take.halted = halted;
-    }
-
-    /// Characters recorded along the current take, from the `skip`-th on.
-    fn recorded_from(&self, skip: usize) -> impl Iterator<Item = Sent> + '_ {
-        let mut skip = skip;
-        self.lineage(self.current).into_iter().flat_map(move |(take, until)| {
-            let sent = &self.takes[take].sent;
-            let sent = &sent[..sent.partition_point(|s| s.step < until)];
-            let from = skip.min(sent.len());
-            skip -= from;
-            sent[from..].iter().copied()
-        })
     }
 
     // --- Snapshots ---------------------------------------------------------
@@ -500,22 +496,24 @@ impl Tape {
         }
 
         self.restore(take, index);
-        let found = match search.what {
-            Query::Write { pa, len } => {
+        let found = match &search.what {
+            &Query::Write { pa, len } => {
                 // The TLB is empty after a restore, so every store to the
                 // page will take the slow path and be seen.
                 self.machine.watch = Some(Watch { pa, len, last: None });
                 self.run(upper, false);
                 self.machine.watch.take().and_then(|watch| watch.last)
             }
-            Query::Execute { pc, sp } => {
-                let mut last = LastExecution { pc, sp, last: None };
+            Query::Execute { any_of, sp } => {
+                let mut last = LastExecution { any_of, sp: *sp, last: None };
                 self.run_observed(upper, false, &mut last);
                 last.last
             }
             Query::Register { index } => {
-                let mut last = LastResult { register: index, last: None };
+                let mut last = LastResult { register: *index, last: None, attempt: None };
                 self.run_observed(upper, false, &mut last);
+                let state = &self.machine.state;
+                last.settle(state.steps, state.pc, state);
                 last.last
             }
         };
@@ -542,13 +540,13 @@ impl Tape {
 }
 
 /// What to look for in the past.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Query {
     /// A store to any byte of a physical range within one page.
     Write { pa: u64, len: u64 },
-    /// The execution of an instruction, optionally with a given stack pointer
-    /// to single out one activation of a function.
-    Execute { pc: u64, sp: Option<u64> },
+    /// The execution of one of these instructions, optionally with a given
+    /// stack pointer to single out one activation of a function.
+    Execute { any_of: Vec<u64>, sp: Option<u64> },
     /// An instruction that set a register.
     Register { index: usize },
 }
@@ -569,15 +567,15 @@ pub enum Progress {
     Absent,
 }
 
-struct LastExecution {
-    pc: u64,
+struct LastExecution<'a> {
+    any_of: &'a [u64],
     sp: Option<u64>,
     last: Option<u64>,
 }
 
-impl Observer for LastExecution {
+impl Observer for LastExecution<'_> {
     fn before(&mut self, step: u64, pc: u64, _: Insn, state: &State) -> bool {
-        if pc == self.pc && self.sp.is_none_or(|sp| state.x[2] == sp) {
+        if self.any_of.contains(&pc) && self.sp.is_none_or(|sp| state.x[2] == sp) {
             self.last = Some(step);
         }
         false
@@ -587,14 +585,29 @@ impl Observer for LastExecution {
 struct LastResult {
     register: usize,
     last: Option<u64>,
+    /// The latest instruction that sets the register, with its address. It
+    /// counts once the next step shows that it did not trap.
+    attempt: Option<(u64, u64)>,
+}
+
+impl LastResult {
+    fn settle(&mut self, now: u64, pc: u64, state: &State) {
+        if let Some((step, from)) = self.attempt.take() {
+            let trapped = now == step + 1 && pc == state.stvec && state.sepc == from;
+            if !trapped {
+                self.last = Some(step);
+            }
+        }
+    }
 }
 
 impl Observer for LastResult {
-    fn before(&mut self, step: u64, _: u64, insn: Insn, _: &State) -> bool {
+    fn before(&mut self, step: u64, pc: u64, insn: Insn, state: &State) -> bool {
+        self.settle(step, pc, state);
         // A firmware call answers in a0 and a1.
         let answered = insn.op == Op::Ecall && matches!(self.register, 10 | 11);
         if insn.rd() == self.register || answered {
-            self.last = Some(step);
+            self.attempt = Some((step, pc));
         }
         false
     }

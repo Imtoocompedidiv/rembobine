@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<title>rembobine</title>
+<meta name="description" content="A RISC-V computer that boots Linux in this tab and can run backwards. Click any character to go back to the instruction that sent it.">
+<meta name="theme-color" content="#d5d8d6">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/commit-mono-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+
+<header class="masthead">
+  <h1>
+    <svg viewBox="0 0 30 18" aria-hidden="true"><path d="M14.5 0v18L0 9zM30 0v18L15.5 9z"/></svg>rembobine
+  </h1>
+  <p data-text="tagline"></p>
+  <nav>
+    <button type="button" id="guide" data-text="guide"></button>
+    <a href="https://github.com/Imtoocompedidiv/rembobine" data-text="source"></a>
+    <div class="languages" role="group" data-label="language">
+      <button type="button" data-language="fr" lang="fr">Français</button>
+      <button type="button" data-language="en" lang="en">English</button>
+    </div>
+  </nav>
+</header>
+
+<main>
+  <section class="console" data-label="terminal">
+    <div class="sheet" id="terminal" tabindex="0" role="document" data-label="terminal">
+      <div id="rows"></div>
+      <div id="hover" aria-hidden="true"></div>
+    </div>
+    <div class="status">
+      <p id="status"></p>
+      <button type="button" id="present" data-text="toPresent" hidden></button>
+      <div class="keys" role="group" data-label="keys">
+        <button type="button" id="keyboard" data-text="keyboard"></button>
+        <button type="button" data-key="Tab">Tab</button>
+        <button type="button" data-key="ArrowUp" data-label="up">↑</button>
+        <button type="button" data-key="c" data-control>Ctrl C</button>
+        <button type="button" data-key="Escape" data-text="escape"></button>
+      </div>
+      <textarea id="typing" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" tabindex="-1" data-label="typing"></textarea>
+    </div>
+  </section>
+
+  <section class="inspector" id="inspector" data-label="inspector">
+    <div id="tour" hidden></div>
+    <div id="welcome">
+      <h2 data-text="welcomeTitle"></h2>
+      <p data-text="welcomeText"></p>
+      <p data-text="welcomeTape"></p>
+      <h3 data-text="toursTitle"></h3>
+      <ul id="tours"></ul>
+    </div>
+    <div id="instant" hidden>
+      <div class="headline">
+        <p id="arrival"></p>
+        <h2 id="headline"></h2>
+        <p id="where"></p>
+        <div class="actions">
+          <button type="button" id="return" hidden></button>
+          <button type="button" id="share" data-text="share"></button>
+        </div>
+      </div>
+      <section class="stack">
+        <h3 data-text="stack"></h3>
+        <ol id="stack"></ol>
+      </section>
+      <section class="code">
+        <h3 id="code-title" data-text="code"></h3>
+        <div id="code" tabindex="0" role="group" data-label="code"></div>
+        <p class="aside" id="breakpoints"></p>
+      </section>
+      <section class="values">
+        <div class="tabs" role="tablist" data-label="values">
+          <button type="button" role="tab" id="tab-registers" aria-controls="registers" aria-selected="true" data-text="registers"></button>
+          <button type="button" role="tab" id="tab-memory" aria-controls="memory" aria-selected="false" tabindex="-1" data-text="memory"></button>
+        </div>
+        <div id="registers" role="tabpanel" aria-labelledby="tab-registers"></div>
+        <div id="memory" role="tabpanel" aria-labelledby="tab-memory" hidden></div>
+      </section>
+    </div>
+    <p id="announcement" class="unseen" role="status"></p>
+  </section>
+</main>
+
+<footer class="deck">
+  <div class="counter">
+    <output id="counter" data-label="counter"></output>
+    <p id="clock"></p>
+  </div>
+  <div class="transport" id="transport" role="toolbar" data-label="transport"></div>
+  <div class="takes">
+    <label for="takes" data-text="take"></label>
+    <select id="takes"></select>
+    <p id="kept"></p>
+  </div>
+  <div class="tape" id="tape" role="slider" tabindex="0" data-label="tape" aria-orientation="horizontal" aria-valuemin="0">
+    <canvas></canvas>
+  </div>
+</footer>
+
+</body>
+</html>

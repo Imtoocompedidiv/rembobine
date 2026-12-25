@@ -1,0 +1,58 @@
+name: checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  machine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install stable --profile minimal -c clippy -c rustfmt -t wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Unit tests and time travel on generated programs
+        run: cargo test --locked -p rembobine
+
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install stable --profile minimal -t wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Guest image
+        run: npm run guest
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Official RISC-V tests
+        run: cargo run --release --locked -p rembobine-cli -- test target/guest/riscv-tests
+      - name: Time travel on Linux
+        run: cargo test --release --locked -p rembobine --test linux -- --ignored
+      - run: npm run build
+      - name: Terminal, and WebAssembly against native code
+        run: npm test
+      - name: The page in a browser
+        run: npm run test:browser
+        env:
+          CHROME: /usr/bin/google-chrome
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 14

@@ -39,7 +39,7 @@ pub enum Entered {
     /// It called the frame above from this address.
     Call,
     /// It was interrupted, or trapped, and the kernel took over at `handler`.
-    Trap { handler: u64 },
+    Trap { handler: u64, cause: u64 },
 }
 
 /// One activation of a function.
@@ -91,9 +91,9 @@ impl Walker<'_> {
             frames.push(Frame { pc: at.pc, sp: at.sp, entered });
 
             if matches!(function.name, "handle_exception" | "ret_from_exception") {
-                let Some(below) = self.below_trap(&at, complete) else { break };
+                let Some((below, cause)) = self.below_trap(&at, complete) else { break };
                 at = below;
-                entered = Entered::Trap { handler: self.start_of("handle_exception") };
+                entered = Entered::Trap { handler: self.start_of("handle_exception"), cause };
                 complete = true;
                 continue;
             }
@@ -212,29 +212,28 @@ impl Walker<'_> {
         None
     }
 
-    /// The context that a trap interrupted, seen from the entry code.
-    fn below_trap(&self, at: &Context, innermost: bool) -> Option<Context> {
+    /// The context that a trap interrupted, seen from the entry code, and the
+    /// cause of the trap.
+    fn below_trap(&self, at: &Context, innermost: bool) -> Option<(Context, u64)> {
         let state = &self.machine.state;
         let read = |offset| self.machine.peek_u64(at.sp.wrapping_add(offset));
         // While the entry code itself runs, the saved registers may not be
         // complete, or already be consumed; the real ones then still hold.
         if innermost && !self.saved_registers_in_use(at) {
-            return Some(Context { pc: state.sepc, sp: self.trapped_sp(at), fp: at.fp, ra: at.ra });
+            let sp = self.trapped_sp(at);
+            return Some((Context { pc: state.sepc, sp, fp: at.fp, ra: at.ra }, state.scause));
         }
         let mut pc = read(pt_regs::EPC)?;
-        if read(pt_regs::CAUSE)? == cause::ECALL_U {
+        let cause = read(pt_regs::CAUSE)?;
+        if cause == cause::ECALL_U {
             // Linux already moved the return address past the `ecall`.
             let before = pc.wrapping_sub(4);
             if self.insn(before).is_some_and(|insn| insn.op == Op::Ecall) {
                 pc = before;
             }
         }
-        Some(Context {
-            pc,
-            sp: read(pt_regs::SP)?,
-            fp: read(pt_regs::S0)?,
-            ra: read(pt_regs::RA)?,
-        })
+        let (sp, fp) = (read(pt_regs::SP)?, read(pt_regs::S0)?);
+        Some((Context { pc, sp, fp, ra: read(pt_regs::RA)? }, cause))
     }
 
     /// Whether the innermost frame, in the trap entry or exit code, is at a

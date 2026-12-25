@@ -1,17 +1,26 @@
 //! Command line companion of the machine: official tests, booting, timing.
 
-use rembobine::{Linux, Machine, Stop, COMMAND_LINE, RAM_BYTES};
+use rembobine::{Linux, Machine, Stop, Tape, Typed, COMMAND_LINE, RAM_BYTES};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
+
+const USAGE: &str = "usage:
+  rembobine test <directory>                          run the official ISA tests
+  rembobine boot <directory> [steps]                  boot Linux and time it
+  rembobine digests <directory> <step>=<text>... <step>...
+                                                      type, then print state digests";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let ok = match args[..] {
         ["test", dir] => test(Path::new(dir)),
-        ["boot", dir, ref rest @ ..] => boot(Path::new(dir), rest),
+        ["boot", dir] => boot(Path::new(dir), 200_000_000),
+        ["boot", dir, steps] => boot(Path::new(dir), steps.parse().expect("a number of steps")),
+        ["digests", dir, ref rest @ ..] => digests(Path::new(dir), rest),
         _ => {
-            eprintln!("usage: rembobine test <riscv-tests directory>\n       rembobine boot <guest directory> [steps]");
+            eprintln!("{USAGE}");
             false
         }
     };
@@ -28,13 +37,24 @@ fn test(dir: &Path) -> bool {
         .collect();
     files.sort();
     let mut failed = 0;
+    let mut passed: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for path in &files {
         let name = path.file_name().expect("file name").to_string_lossy().into_owned();
-        let outcome = test_one(&std::fs::read(path).expect("readable test"));
-        if outcome != Ok(()) {
-            failed += 1;
-            println!("FAIL {name}: {}", outcome.unwrap_err());
+        // rv64ui-p-add: suite, environment, test.
+        let split = name.match_indices('-').nth(1).map_or(name.len(), |(at, _)| at);
+        match test_one(&std::fs::read(path).expect("readable test")) {
+            Ok(()) => passed
+                .entry(name[..split].to_string())
+                .or_default()
+                .push(name[split..].trim_start_matches('-').to_string()),
+            Err(reason) => {
+                failed += 1;
+                println!("FAILED {name}: {reason}");
+            }
         }
+    }
+    for (suite, names) in &passed {
+        println!("{suite}: {} passed: {}", names.len(), names.join(" "));
     }
     println!("{} passed, {failed} failed", files.len() - failed);
     failed == 0 && !files.is_empty()
@@ -75,17 +95,20 @@ fn symbol(file: &[u8], name: &str) -> Option<u64> {
     })
 }
 
-fn boot(dir: &Path, rest: &[&str]) -> bool {
+fn power_on(dir: &Path) -> Machine {
     let image = std::fs::read(dir.join("linux")).expect("kernel image");
     let initramfs = std::fs::read(dir.join("initramfs")).expect("initramfs");
-    let mut machine = Machine::linux(&Linux {
+    Machine::linux(&Linux {
         image: &image,
         initramfs: &initramfs,
         command_line: COMMAND_LINE,
         ram_bytes: RAM_BYTES,
     })
-    .expect("bootable images");
-    let steps: u64 = rest.first().map_or(100_000_000, |s| s.parse().expect("a number of steps"));
+    .expect("bootable images")
+}
+
+fn boot(dir: &Path, steps: u64) -> bool {
+    let mut machine = power_on(dir);
     let start = Instant::now();
     let stop = machine.run(steps);
     let elapsed = start.elapsed().as_secs_f64();
@@ -93,11 +116,32 @@ fn boot(dir: &Path, rest: &[&str]) -> bool {
     let text: Vec<u8> = sent.iter().map(|s| s.byte).collect();
     println!("{}", String::from_utf8_lossy(&text));
     println!(
-        "{stop:?} at step {}, {:.2} s, {:.0} million steps per second, digest {:016x}",
+        "{stop:?} at step {}, {elapsed:.2} s, {:.0} million steps per second, last character at step {}",
         machine.state.steps,
-        elapsed,
         machine.state.steps as f64 / elapsed / 1e6,
-        machine.digest(),
+        sent.last().map_or(0, |s| s.step),
     );
+    true
+}
+
+/// Replays a session and prints the digest of the whole machine at some steps,
+/// to compare with another build. `\r` in a text stands for the Return key.
+fn digests(dir: &Path, rest: &[&str]) -> bool {
+    let mut tape = Tape::new(power_on(dir), 256 << 20);
+    let mut script = Vec::new();
+    let mut steps: Vec<u64> = Vec::new();
+    for arg in rest {
+        let (step, text) = arg.split_once('=').unwrap_or((arg, ""));
+        let step = step.parse().expect("a step");
+        if text.is_empty() {
+            steps.push(step);
+        }
+        script.extend(text.replace("\\r", "\r").bytes().map(|byte| Typed { step, byte }));
+    }
+    tape.follow(&script);
+    for step in steps {
+        tape.run(step, false);
+        println!("{} {:016x}", tape.step(), tape.machine().digest());
+    }
     true
 }

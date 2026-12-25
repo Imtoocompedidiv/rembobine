@@ -183,7 +183,7 @@ stage_tests() {
 	local suite options="-static -mcmodel=medany -fvisibility=hidden -nostdlib -nostartfiles"
 	for suite in rv64ui rv64um rv64ua rv64uc rv64si rv64mi; do
 		make -j"$jobs" XLEN=64 RISCV_PREFIX=riscv64-unknown-elf- \
-			RISCV_GCC_OPTS="$options -isystem $work/sysroot/include" "$suite" >/dev/null
+			RISCV_GCC_OPTS="$options -isystem $sysroot/include" "$suite" >/dev/null
 	done
 }
 

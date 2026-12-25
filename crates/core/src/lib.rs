@@ -9,6 +9,7 @@
 mod boot;
 mod code;
 pub mod disasm;
+pub mod effect;
 mod exec;
 mod fdt;
 pub mod hart;
