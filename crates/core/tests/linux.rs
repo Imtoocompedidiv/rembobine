@@ -7,6 +7,7 @@
 #[path = "common/rng.rs"]
 mod rng;
 
+use rembobine::isa::Op;
 use rembobine::effect::{next_effect, Effect};
 use rembobine::symbols::Symbols;
 use rembobine::unwind::{call_stack, current_process, names, Entered};
@@ -248,4 +249,85 @@ fn a_panic_is_only_a_place_on_the_tape() {
     tape.go_to(healthy);
     command(&mut tape, "echo still here");
     assert!(console(&tape).ends_with("still here\r\n~ # "));
+}
+
+/// Runs a program one instruction at a time from one of its functions to its
+/// end, noting the calls that have not returned, and compares them at every
+/// step with the stack read from memory.
+fn compare_stacks(line: &str, function: &str) {
+    let symbols = symbols();
+    let mut tape = boot();
+    command(&mut tape, line);
+    let entry = symbols.named(function).expect("a function").start;
+    let start = tape.find(Query::Execute { any_of: vec![entry], sp: None }).expect("a call");
+    tape.go_to(start);
+
+    // The task on the hart: in the kernel `tp` points to it, and otherwise
+    // `sscratch` does.
+    let task = |tape: &Tape| {
+        let state = &tape.machine().state;
+        [state.x[4], state.sscratch].into_iter().find(|&t| (t as i64) < 0)
+    };
+    let watched = task(&tape);
+    // One list for the program, and one for each trap being served.
+    let mut calls: Vec<Vec<u64>> = vec![Vec::new()];
+    let (mut compared, mut traps) = (0, 0);
+    loop {
+        let step = tape.step();
+        let machine = tape.machine();
+        let pc = machine.state.pc;
+        // Nothing there yet when the page of a program is not loaded: the fetch
+        // is what traps.
+        let insn = machine.peek_insn(pc).map(|(_, insn)| insn);
+        if task(&tape) != watched {
+            tape.run(step + 1, false);
+            continue;
+        }
+        match symbols.find(pc).map(|(_, symbol)| &*symbol.name) {
+            // The kernel takes the stack of the program away.
+            Some("do_exit") => break,
+            // Between two tasks, whose calls are those?
+            Some("__switch_to") => {}
+            _ => {
+                let mut seen: Vec<Vec<u64>> = vec![Vec::new()];
+                for frame in &call_stack(machine, &symbols)[1..] {
+                    match frame.entered {
+                        Entered::Call => seen.last_mut().expect("never empty").push(frame.pc),
+                        _ => seen.push(Vec::new()),
+                    }
+                }
+                seen.iter_mut().for_each(|list| list.reverse());
+                seen.reverse();
+                // What called the function we started from is not known.
+                let unknown = seen[0].len().saturating_sub(calls[0].len());
+                seen[0].drain(..unknown);
+                assert_eq!(seen, calls, "step {step}, pc {pc:#x}");
+                compared += 1;
+            }
+        }
+
+        tape.run(step + 1, false);
+        let state = &tape.machine().state;
+        let list = calls.last_mut().expect("never empty");
+        if state.pc == state.stvec && state.sepc == pc {
+            traps += 1;
+            calls.push(Vec::new());
+        } else if let Some(insn) = insn {
+            match insn.op {
+                Op::Sret => drop(calls.pop()),
+                Op::Jal | Op::Jalr if insn.rd() == 1 => list.push(pc),
+                Op::Jalr if insn.rs1() == 1 => drop(list.pop()),
+                _ => {}
+            }
+        }
+    }
+    println!("{line}: {compared} stacks, {traps} traps");
+    assert!(compared > 10_000 && traps > 5, "{compared} stacks, {traps} traps");
+}
+
+#[test]
+#[ignore = "needs the guest image"]
+fn the_stack_is_the_calls_that_have_not_returned() {
+    compare_stacks("ledger", "print_books");
+    compare_stacks("ls -l /", "ls_main");
 }

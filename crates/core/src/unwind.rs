@@ -1,9 +1,9 @@
 //! Call stacks, from the instruction being executed down to `main`.
 //!
-//! Every program of the guest is compiled with frame pointers, so a frame that
-//! has made a call is found by following `s0`. The innermost function needs
-//! more care: at an arbitrary instruction its frame may be half built or half
-//! undone. Its code is read to know which case applies.
+//! At an arbitrary instruction a frame may be half built or half undone, and
+//! neither the frame pointer nor `ra` can be trusted. So each function is read
+//! from its first instruction to the one of interest, following branches, to
+//! know where it has put its caller's stack pointer, `s0` and `ra` by then.
 //!
 //! The walk crosses from the kernel into the program it serves through the
 //! registers that the trap handler saved.
@@ -17,11 +17,11 @@ const RA: usize = 1;
 const SP: usize = 2;
 const TP: usize = 4;
 const S0: usize = 8;
+const T6: usize = 31;
 
 const LONGEST: usize = 64;
-/// Instructions examined at the start of a function, and before its end.
-const PROLOGUE: usize = 48;
-const EPILOGUE: usize = 24;
+/// Functions larger than this many bytes are not read.
+const LARGEST: u64 = 1 << 16;
 
 /// `struct pt_regs`: the registers in the order Linux saves them.
 mod pt_regs {
@@ -29,6 +29,7 @@ mod pt_regs {
     pub const RA: u64 = 8;
     pub const SP: u64 = 16;
     pub const S0: u64 = 64;
+    pub const T6: u64 = 248;
     pub const CAUSE: u64 = 272;
 }
 
@@ -56,8 +57,25 @@ pub struct Frame {
 struct Context {
     pc: u64,
     sp: u64,
-    fp: u64,
-    ra: u64,
+    s0: u64,
+    /// Unknown for a function that made a call: it saved it before.
+    ra: Option<u64>,
+    /// Where the kernel's copy routines, in assembly, save `ra`.
+    t6: u64,
+}
+
+/// Where a function keeps what belongs to its caller, at one instruction.
+/// Positions are distances below the stack pointer of the caller.
+#[derive(Clone, Copy, Default)]
+struct Shape {
+    /// The stack pointer, unless it moved by an amount the code does not say.
+    sp: Option<u64>,
+    /// The frame pointer, once `s0` is one.
+    frame: Option<u64>,
+    /// The stack slots of the caller's `s0` and `ra`, if they were saved.
+    s0: Option<u64>,
+    ra: Option<u64>,
+    ra_in_t6: bool,
 }
 
 struct Walker<'a> {
@@ -70,20 +88,48 @@ pub fn call_stack(machine: &Machine, symbols: &Symbols) -> Vec<Frame> {
     Walker { machine, symbols }.walk()
 }
 
+impl Shape {
+    /// The effect of an instruction that does not jump.
+    fn follow(&mut self, insn: Insn) {
+        let offset = insn.imm as i64 as u64;
+        let below = |position: Option<u64>| position.map(|p| p.wrapping_sub(offset));
+        match (insn.op, insn.rd()) {
+            (Op::Addi, SP) if insn.rs1() == SP => self.sp = below(self.sp),
+            (Op::Addi, SP) if insn.rs1() == S0 => self.sp = below(self.frame),
+            // A change of task: the same place in the same function, on
+            // another stack.
+            (Op::Ld, SP) => self.sp = Some(0),
+            (_, SP) => self.sp = None,
+            (Op::Addi, S0) if insn.rs1() == SP => self.frame = below(self.sp),
+            (Op::Ld, RA) if insn.rs1() == SP && below(self.sp) == self.ra => self.ra = None,
+            (Op::Ld, S0) if insn.rs1() == SP && below(self.sp) == self.s0 => {
+                (self.s0, self.frame) = (None, None);
+            }
+            (_, S0) => self.frame = None,
+            (Op::Add, T6) if insn.rs1() == 0 && insn.rs2() == RA => self.ra_in_t6 = true,
+            (Op::Add, RA) if insn.rs1() == 0 && insn.rs2() == T6 => self.ra_in_t6 = false,
+            _ if insn.op == Op::Sd && insn.rs1() == SP => match insn.rs2() {
+                RA if self.ra.is_none() => self.ra = below(self.sp),
+                S0 if self.s0.is_none() => self.s0 = below(self.sp),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+}
+
 impl Walker<'_> {
     fn walk(&self) -> Vec<Frame> {
         let x = &self.machine.state.x;
-        let mut at = Context { pc: self.machine.state.pc, sp: x[SP], fp: x[S0], ra: x[RA] };
+        let mut at =
+            Context { pc: self.machine.state.pc, sp: x[SP], s0: x[S0], ra: Some(x[RA]), t6: x[T6] };
         let mut entered = Entered::Present;
         let mut frames = Vec::new();
-        // Whether `at` holds the registers as the function sees them now, and
-        // not just the pc, sp and fp of a caller.
-        let mut complete = true;
 
         while frames.len() < LONGEST {
             let Some(function) = self.function(at.pc) else {
                 // Outside any known code: still worth showing once.
-                if complete {
+                if entered != Entered::Call {
                     frames.push(Frame { pc: at.pc, sp: at.sp, entered });
                 }
                 break;
@@ -91,34 +137,26 @@ impl Walker<'_> {
             frames.push(Frame { pc: at.pc, sp: at.sp, entered });
 
             if matches!(function.name, "handle_exception" | "ret_from_exception") {
-                let Some((below, cause)) = self.below_trap(&at, complete) else { break };
+                let Some((below, cause)) = self.below_trap(&at) else { break };
                 at = below;
                 entered = Entered::Trap { handler: self.start_of("handle_exception"), cause };
-                complete = true;
                 continue;
             }
-
-            let caller = if complete {
-                self.leave_innermost(&at, function.start)
-            } else {
-                self.follow_frame_pointer(&at)
-            };
             // Nothing called the first function of a program, whatever `ra` says.
             if matches!(function.name, "_start" | "_start_c") {
                 break;
             }
-            let Some(caller) = caller.filter(|c| c.pc != 0 && c.sp >= at.sp) else { break };
+            let Some(caller) = self.caller(&at, &function).filter(|c| c.sp >= at.sp) else { break };
             let Some(call) = self.call_before(caller.pc) else { break };
             at = Context { pc: call, ..caller };
             entered = Entered::Call;
-            complete = false;
         }
         frames
     }
 
     fn function(&self, pc: u64) -> Option<Function<'_>> {
         let (_, symbol) = self.symbols.find(pc)?;
-        Some(Function { start: symbol.start, name: &symbol.name })
+        Some(Function { start: symbol.start, size: symbol.size, name: &symbol.name })
     }
 
     fn start_of(&self, name: &str) -> u64 {
@@ -140,156 +178,141 @@ impl Walker<'_> {
         })
     }
 
-    /// The caller, when this function made a call and so has a full frame.
-    fn follow_frame_pointer(&self, at: &Context) -> Option<Context> {
-        if at.fp & 7 != 0 || at.fp < at.sp {
+    /// What the caller of a function will find when it returns.
+    fn caller(&self, at: &Context, function: &Function) -> Option<Context> {
+        let shape = self.shape(at.pc, function)?;
+        let sp = match (shape.sp, shape.frame) {
+            (Some(moved), _) => at.sp.wrapping_add(moved),
+            (None, Some(frame)) => at.s0.wrapping_add(frame),
+            (None, None) => return None,
+        };
+        if sp & 7 != 0 {
             return None;
         }
+        let saved = |slot| self.machine.peek_u64(sp.wrapping_sub(slot));
+        let ra = if shape.ra_in_t6 { Some(at.t6) } else { at.ra };
         Some(Context {
-            pc: self.machine.peek_u64(at.fp.wrapping_sub(8))?,
-            sp: at.fp,
-            fp: self.machine.peek_u64(at.fp.wrapping_sub(16))?,
-            ra: 0,
+            pc: shape.ra.map_or(ra, saved)?,
+            sp,
+            s0: shape.s0.map_or(Some(at.s0), saved)?,
+            ra: None,
+            t6: at.t6,
         })
     }
 
-    /// The caller of a function stopped at an arbitrary instruction.
-    fn leave_innermost(&self, at: &Context, start: u64) -> Option<Context> {
-        if let Some(caller) = self.finish_epilogue(at) {
-            return Some(caller);
-        }
-        // What of the prologue has run: how far the stack pointer moved,
-        // whether ra was saved, whether s0 was set.
-        let (mut pc, mut moved, mut ra_saved, mut fp_set) = (start, 0i64, false, false);
-        for _ in 0..PROLOGUE {
-            if pc >= at.pc {
-                break;
-            }
-            let insn = self.insn(pc)?;
-            match insn.op {
-                Op::Addi if insn.rd() == SP && insn.rs1() == SP => moved -= insn.imm as i64,
-                Op::Sd if insn.rs1() == SP && insn.rs2() == RA => ra_saved = true,
-                Op::Addi if insn.rd() == S0 && insn.rs1() == SP => fp_set = true,
-                // The compiler mixes the first lines of the function with its
-                // prologue, but not past a jump.
-                Op::Jal | Op::Jalr | Op::Beq | Op::Bne => break,
-                Op::Blt | Op::Bge | Op::Bltu | Op::Bgeu => break,
-                _ => {}
-            }
-            pc += insn.bytes();
-        }
-        if !fp_set {
-            // The caller's s0 and ra are still in their registers.
-            let sp = at.sp.wrapping_add(moved as u64);
-            return Some(Context { pc: at.ra, sp, fp: at.fp, ra: 0 });
-        }
-        if ra_saved {
-            return self.follow_frame_pointer(at);
-        }
-        // A function that calls nothing keeps ra and only saves s0.
-        let fp = self.machine.peek_u64(at.fp.wrapping_sub(8))?;
-        Some(Context { pc: at.ra, sp: at.fp, fp, ra: 0 })
-    }
-
-    /// If only the end of the function remains before `ret`, runs it in mind.
-    fn finish_epilogue(&self, at: &Context) -> Option<Context> {
-        let mut now = *at;
-        for _ in 0..EPILOGUE {
-            let insn = self.insn(now.pc)?;
-            now.pc += insn.bytes();
-            match insn.op {
-                Op::Ld if insn.rs1() == SP && insn.rd() != SP => {
-                    let value =
-                        self.machine.peek_u64(now.sp.wrapping_add(insn.imm as i64 as u64))?;
-                    match insn.rd() {
-                        RA => now.ra = value,
-                        S0 => now.fp = value,
-                        _ => {}
+    /// Reads the code of a function up to `target`, along every path until one
+    /// leads there. The compiler guarantees that they all agree.
+    fn shape(&self, target: u64, function: &Function) -> Option<Shape> {
+        let size = function.size.min(LARGEST);
+        // One entry per halfword.
+        let mut read = vec![false; size as usize / 2];
+        let mut paths = vec![(function.start, Shape { sp: Some(0), ..Shape::default() })];
+        // Destinations of an indirect jump are not known: when all else is
+        // read, what remains is taken for them.
+        let mut at_jump = None;
+        loop {
+            let (mut pc, mut shape) = match (paths.pop(), at_jump) {
+                (Some(path), _) => path,
+                (None, Some(shape)) => {
+                    let unread = read.iter().position(|&read| !read)? as u64 * 2;
+                    (function.start + unread, shape)
+                }
+                (None, None) => return None,
+            };
+            loop {
+                let slot = pc.wrapping_sub(function.start) as usize / 2;
+                if read.get(slot) != Some(&false) {
+                    break;
+                }
+                if pc == target {
+                    return Some(shape);
+                }
+                let insn = self.insn(pc)?;
+                let next = pc + insn.bytes();
+                let end = read.len().min(slot + insn.bytes() as usize / 2);
+                read[slot..end].fill(true);
+                let destination = pc.wrapping_add(insn.imm as i64 as u64);
+                match insn.op {
+                    Op::Beq | Op::Bne | Op::Blt | Op::Bge | Op::Bltu | Op::Bgeu => {
+                        paths.push((destination, shape));
                     }
+                    Op::Jal if insn.rd() != RA => {
+                        pc = destination;
+                        continue;
+                    }
+                    Op::Jalr if insn.rd() != RA => {
+                        if insn.rs1() != RA {
+                            at_jump = Some(shape);
+                        }
+                        break;
+                    }
+                    _ => shape.follow(insn),
                 }
-                Op::Addi if insn.rd() == SP && insn.rs1() == SP && insn.imm > 0 => {
-                    now.sp = now.sp.wrapping_add(insn.imm as u64);
-                }
-                Op::Addi | Op::Add | Op::Addiw if !matches!(insn.rd(), SP | S0 | RA) => {}
-                Op::Jalr if insn.rs1() == RA && insn.rd() != RA && insn.imm == 0 => {
-                    return Some(Context { pc: now.ra, sp: now.sp, fp: now.fp, ra: 0 });
-                }
-                _ => return None,
+                pc = next;
             }
         }
-        None
     }
 
-    /// The context that a trap interrupted, seen from the entry code, and the
-    /// cause of the trap.
-    fn below_trap(&self, at: &Context, innermost: bool) -> Option<(Context, u64)> {
+    /// The context that a trap interrupted, seen from the entry code of the
+    /// kernel, and the cause of the trap.
+    fn below_trap(&self, at: &Context) -> Option<(Context, u64)> {
         let state = &self.machine.state;
-        let read = |offset| self.machine.peek_u64(at.sp.wrapping_add(offset));
-        // While the entry code itself runs, the saved registers may not be
-        // complete, or already be consumed; the real ones then still hold.
-        if innermost && !self.saved_registers_in_use(at) {
-            let sp = self.trapped_sp(at);
-            return Some((Context { pc: state.sepc, sp, fp: at.fp, ra: at.ra }, state.scause));
-        }
-        let mut pc = read(pt_regs::EPC)?;
-        let cause = read(pt_regs::CAUSE)?;
-        if cause == cause::ECALL_U {
-            // Linux already moved the return address past the `ecall`.
-            let before = pc.wrapping_sub(4);
-            if self.insn(before).is_some_and(|insn| insn.op == Op::Ecall) {
-                pc = before;
+        let saved = |offset| self.machine.peek_u64(at.sp.wrapping_add(offset));
+        // While the entry code runs, some of the registers are saved and some
+        // are not, or not any more.
+        let partial = at.ra.and_then(|_| self.while_saving(at));
+        let (mut context, cause) = match partial {
+            Some(context) => (context, state.scause),
+            None => {
+                let (pc, sp) = (saved(pt_regs::EPC)?, saved(pt_regs::SP)?);
+                let (s0, ra) = (saved(pt_regs::S0)?, saved(pt_regs::RA)?);
+                let context = Context { pc, sp, s0, ra: Some(ra), t6: saved(pt_regs::T6)? };
+                (context, saved(pt_regs::CAUSE)?)
             }
+        };
+        // Linux moves the return address past an `ecall`.
+        let before = context.pc.wrapping_sub(4);
+        if cause == cause::ECALL_U && self.insn(before).is_some_and(|i| i.op == Op::Ecall) {
+            context.pc = before;
         }
-        let (sp, fp) = (read(pt_regs::SP)?, read(pt_regs::S0)?);
-        Some((Context { pc, sp, fp, ra: read(pt_regs::RA)? }, cause))
+        Some((context, cause))
     }
 
-    /// Whether the innermost frame, in the trap entry or exit code, is at a
-    /// point where the interrupted registers are in memory: after `s0` was
-    /// reused on the way in, before `sp` is restored on the way out.
-    fn saved_registers_in_use(&self, at: &Context) -> bool {
-        let entry = self.start_of("handle_exception");
+    /// The interrupted registers while the entry code is saving or restoring
+    /// them; `None` when all of them are in memory.
+    fn while_saving(&self, at: &Context) -> Option<Context> {
+        let state = &self.machine.state;
+        let mut trapped = Context { pc: state.sepc, ..*at };
         let exit = self.start_of("ret_from_exception");
-        let mut pc = if at.pc >= exit { exit } else { entry };
-        let mut saved = at.pc >= exit;
+        let leaving = at.pc >= exit;
+        let mut pc = if leaving { exit } else { self.start_of("handle_exception") };
+        // The entry code parks `sp` beside the data of the task, which `tp`
+        // points to, while it moves to the stack of the kernel.
+        let mut parked = None;
+        let mut restored = false;
         while pc < at.pc {
-            let Some(insn) = self.insn(pc) else { return false };
-            match insn.op {
-                Op::Ld if insn.rd() == S0 => saved = true,
-                Op::Ld if insn.rd() == SP && insn.rs1() == SP => saved = false,
-                _ => {}
-            }
-            pc += insn.bytes();
-        }
-        saved
-    }
-
-    /// Stack pointer of the interrupted context, before it is with the other
-    /// saved registers. The entry code parks it next to the task's data while
-    /// it switches to the kernel stack.
-    fn trapped_sp(&self, at: &Context) -> u64 {
-        let mut pc = self.start_of("handle_exception");
-        let (mut parked, mut switched) = (None, false);
-        while pc < at.pc {
-            let Some(insn) = self.insn(pc) else { break };
-            match insn.op {
-                Op::Sd if insn.rs2() == SP && insn.rs1() == TP => {
-                    parked = Some(self.machine.state.x[TP].wrapping_add(insn.imm as i64 as u64));
-                    switched = false;
+            let insn = self.insn(pc)?;
+            let offset = insn.imm as i64 as u64;
+            match (insn.op, insn.rd()) {
+                (Op::Ld, SP) if leaving => restored = true,
+                (Op::Sd, _) if insn.rs1() == TP && insn.rs2() == SP => {
+                    parked = Some(state.x[TP].wrapping_add(offset));
                 }
-                Op::Ld if insn.rd() == SP && insn.rs1() == TP => switched = true,
-                Op::Sret => return at.sp,
+                // The last thing to be saved.
+                (Op::Sd, _) if insn.rs1() == SP && offset == pt_regs::CAUSE => return None,
+                (Op::Ld, SP) => trapped.sp = self.machine.peek_u64(parked?)?,
+                (_, S0) => trapped.s0 = self.machine.peek_u64(at.sp.wrapping_add(pt_regs::S0))?,
                 _ => {}
             }
             pc += insn.bytes();
         }
-        let value = parked.filter(|_| switched).and_then(|address| self.machine.peek_u64(address));
-        value.unwrap_or(at.sp)
+        (!leaving || restored).then_some(trapped)
     }
 }
 
 struct Function<'a> {
     start: u64,
+    size: u64,
     name: &'a str,
 }
 

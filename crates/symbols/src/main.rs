@@ -62,8 +62,8 @@ impl Texts {
 struct Program {
     files: Texts,
     inline_names: Texts,
-    /// Start, size, whether it is a variable, name.
-    symbols: Vec<(u64, u64, bool, String)>,
+    /// Start, size, name.
+    symbols: Vec<(u64, u64, String)>,
     /// Start, file, line; line 0 ends a stretch of known code.
     lines: Vec<(u64, u32, u32)>,
     inlines: Vec<Inline>,
@@ -113,6 +113,7 @@ impl Program {
             .filter(|s| s.address() != 0)
             .map(|s| (s.index(), s.address() + s.size()))
             .collect();
+        // Start, size, whether it is a variable, name.
         let mut found: Vec<(u64, u64, bool, String)> = Vec::new();
         for symbol in elf.symbols() {
             let (Ok(name), Some(section)) = (symbol.name(), symbol.section_index()) else {
@@ -148,9 +149,9 @@ impl Program {
         self.symbols = found
             .into_iter()
             .enumerate()
-            .map(|(i, (start, size, variable, name))| {
+            .map(|(i, (start, size, _, name))| {
                 let next = starts.get(i + 1).map_or(start + 4096, |&n| n);
-                (start, if size > 0 { size } else { next - start }, variable, name)
+                (start, if size > 0 { size } else { next - start }, name)
             })
             .collect();
     }
@@ -291,9 +292,9 @@ impl Program {
 
         uint(out, self.symbols.len() as u64);
         let mut at = 0;
-        for (start, size, variable, name) in &self.symbols {
+        for (start, size, name) in &self.symbols {
             uint(out, start.wrapping_sub(at));
-            uint(out, size << 1 | *variable as u64);
+            uint(out, *size);
             text(out, name);
             at = *start;
         }

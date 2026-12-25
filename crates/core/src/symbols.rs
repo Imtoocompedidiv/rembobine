@@ -7,16 +7,9 @@
 
 pub const MAGIC: &[u8; 6] = b"RSYM1\n";
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Kind {
-    Function = 0,
-    Variable = 1,
-}
-
 pub struct Symbol {
     pub start: u64,
     pub size: u64,
-    pub kind: Kind,
     pub name: Box<str>,
 }
 
@@ -115,9 +108,7 @@ impl<'a> Reader<'a> {
         let symbols = (0..self.count()?)
             .map(|_| {
                 at = at.wrapping_add(self.uint()?);
-                let size_kind = self.uint()?;
-                let kind = if size_kind & 1 == 0 { Kind::Function } else { Kind::Variable };
-                Some(Symbol { start: at, size: size_kind >> 1, kind, name: self.text()? })
+                Some(Symbol { start: at, size: self.uint()?, name: self.text()? })
             })
             .collect::<Option<Vec<_>>>()?;
 
