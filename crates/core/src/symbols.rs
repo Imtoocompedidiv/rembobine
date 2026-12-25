@@ -5,6 +5,10 @@
 //! program of the guest is linked at its own address, so one search over all
 //! of them is unambiguous.
 
+use crate::initramfs::code_segments;
+use crate::isa::{decode, Insn};
+use crate::machine::Machine;
+
 pub const MAGIC: &[u8; 6] = b"RSYM1\n";
 
 pub struct Symbol {
@@ -60,6 +64,8 @@ pub struct Active<'a> {
 #[derive(Default)]
 pub struct Symbols {
     programs: Vec<Program>,
+    /// Code of the programs, in the segments of their files.
+    code: Vec<(u64, Box<[u8]>)>,
 }
 
 struct Reader<'a>(&'a [u8]);
@@ -156,7 +162,27 @@ impl Symbols {
     pub fn parse(file: &[u8]) -> Option<Symbols> {
         let mut reader = Reader(file.strip_prefix(MAGIC)?);
         let programs = (0..reader.count()?).map(|_| reader.program()).collect::<Option<_>>()?;
-        Some(Symbols { programs })
+        Some(Symbols { programs, code: Vec::new() })
+    }
+
+    /// Learns the code of the programs in the initramfs.
+    pub fn read_code(&mut self, initramfs: &[u8]) {
+        self.code = code_segments(initramfs);
+    }
+
+    /// The instruction at an address, from the file of the program if the
+    /// process has not loaded that page.
+    pub fn insn(&self, machine: &Machine, pc: u64) -> Option<Insn> {
+        machine.peek_insn(pc).or_else(|| {
+            let mut segments = self.code.iter();
+            let bytes = segments.find_map(|(start, code)| {
+                code.get(usize::try_from(pc.checked_sub(*start)?).ok()?..)
+            })?;
+            let mut word = [0; 4];
+            let len = bytes.len().min(4);
+            word[..len].copy_from_slice(&bytes[..len]);
+            (len >= 2).then(|| decode(u32::from_le_bytes(word)))
+        })
     }
 
     pub fn programs(&self) -> &[Program] {

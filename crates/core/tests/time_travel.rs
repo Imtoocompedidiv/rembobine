@@ -119,7 +119,7 @@ fn the_length_of_runs_does_not_matter() {
 /// Physical range written by the instruction about to run, worked out from the
 /// registers alone.
 fn written(machine: &Machine) -> Option<(u64, u64)> {
-    let (_, insn) = machine.peek_insn(machine.state.pc)?;
+    let insn = machine.peek_insn(machine.state.pc)?;
     let size = match insn.op {
         Op::Sb => 1,
         Op::Sh => 2,
@@ -148,7 +148,7 @@ fn last_writer_and_last_result_match_a_brute_force_scan() {
         // An interrupt takes the step of the instruction it displaces.
         let pc = machine.state.pc;
         let store = written(machine);
-        let insn = machine.peek_insn(pc).map(|(_, insn)| insn);
+        let insn = machine.peek_insn(pc);
         scan.run(step + 1, false);
         let state = &scan.machine().state;
         if state.scause >> 63 != 0 && state.sepc == pc && state.pc == state.stvec {

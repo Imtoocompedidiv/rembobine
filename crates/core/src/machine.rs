@@ -193,16 +193,10 @@ impl Machine {
     }
 
     /// Decodes the instruction at a virtual address, without side effects.
-    pub fn peek_insn(&self, va: u64) -> Option<(u32, Insn)> {
+    pub fn peek_insn(&self, va: u64) -> Option<Insn> {
         let mut bytes = [0; 4];
-        let bits = match self.peek(va, &mut bytes) {
-            0 | 1 => return None,
-            2 | 3 => u16::from_le_bytes([bytes[0], bytes[1]]) as u32,
-            _ => u32::from_le_bytes(bytes),
-        };
-        let insn = decode(bits);
-        let bits = if insn.halfwords() == 1 { bits & 0xffff } else { bits };
-        Some((bits, insn))
+        let mapped = self.peek(va, &mut bytes);
+        (mapped >= 2).then(|| decode(u32::from_le_bytes(bytes)))
     }
 
     /// Replaces the whole state when travelling to a snapshot. `pages` lists

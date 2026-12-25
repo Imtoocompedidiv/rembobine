@@ -10,6 +10,8 @@ pub enum Effect {
     Internal,
     /// An interrupt is taken instead of the instruction.
     Interrupt(u64),
+    /// The page of the instruction is not mapped, and the fetch traps.
+    Fault,
     Load {
         address: u64,
         size: u32,
@@ -40,7 +42,7 @@ pub fn next_effect(machine: &Machine) -> Effect {
     if let Some(interrupt) = state.interrupt() {
         return Effect::Interrupt(interrupt);
     }
-    let Some((_, insn)) = machine.peek_insn(state.pc) else { return Effect::Internal };
+    let Some(insn) = machine.peek_insn(state.pc) else { return Effect::Fault };
     let x = &state.x;
     let base = x[insn.rs1()];
     let address = base.wrapping_add(insn.imm as i64 as u64);

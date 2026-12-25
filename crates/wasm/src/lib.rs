@@ -80,7 +80,8 @@ pub unsafe extern "C" fn start(
     symbols_len: usize,
     budget: usize,
 ) -> u32 {
-    let Some(symbols) = Symbols::parse(argument(symbols, symbols_len)) else { return 2 };
+    let Some(mut symbols) = Symbols::parse(argument(symbols, symbols_len)) else { return 2 };
+    symbols.read_code(argument(initramfs, initramfs_len));
     let boot = Linux {
         image: argument(image, image_len),
         initramfs: argument(initramfs, initramfs_len),

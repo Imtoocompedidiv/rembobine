@@ -65,7 +65,8 @@ function receive(report) {
   machine = report;
   terminal.receive(report.sent);
   tape.receive(report);
-  if (!instant && !animation) shown = report.step;
+  // A report can arrive just before the answer that takes the page to the past.
+  if (!instant && !animation && report.step >= report.end) shown = report.step;
   if (report.mode === 'play') shown = report.step;
   draw();
   for (const watcher of [...watchers]) watcher();

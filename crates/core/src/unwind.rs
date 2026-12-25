@@ -68,14 +68,18 @@ struct Context {
 /// Positions are distances below the stack pointer of the caller.
 #[derive(Clone, Copy, Default)]
 struct Shape {
-    /// The stack pointer, unless it moved by an amount the code does not say.
-    sp: Option<u64>,
     /// The frame pointer, once `s0` is one.
     frame: Option<u64>,
+    /// The stack pointer, unless it moved by an amount the code does not say.
+    sp: Option<u64>,
     /// The stack slots of the caller's `s0` and `ra`, if they were saved.
     s0: Option<u64>,
     ra: Option<u64>,
     ra_in_t6: bool,
+    /// A change of task saves `s0` outside of the stack: a register that
+    /// points there and an offset, first as a copy, then as the only place.
+    s0_copy: Option<(usize, u64)>,
+    s0_only: Option<(usize, u64)>,
 }
 
 struct Walker<'a> {
@@ -96,16 +100,23 @@ impl Shape {
         match (insn.op, insn.rd()) {
             (Op::Addi, SP) if insn.rs1() == SP => self.sp = below(self.sp),
             (Op::Addi, SP) if insn.rs1() == S0 => self.sp = below(self.frame),
-            // A change of task: the same place in the same function, on
-            // another stack.
-            (Op::Ld, SP) => self.sp = Some(0),
+            // The new task is at the same place in the same function, on
+            // another stack. The kernel keeps its `s0` after its `sp`.
+            (Op::Ld, SP) => {
+                self.sp = Some(0);
+                self.s0_only = Some((insn.rs1(), offset + 8));
+            }
             (_, SP) => self.sp = None,
             (Op::Addi, S0) if insn.rs1() == SP => self.frame = below(self.sp),
             (Op::Ld, RA) if insn.rs1() == SP && below(self.sp) == self.ra => self.ra = None,
             (Op::Ld, S0) if insn.rs1() == SP && below(self.sp) == self.s0 => {
                 (self.s0, self.frame) = (None, None);
             }
-            (_, S0) => self.frame = None,
+            (Op::Ld, S0) if self.s0_only == Some((insn.rs1(), offset)) => self.s0_only = None,
+            (_, S0) => {
+                self.frame = None;
+                self.s0_only = self.s0_only.or(self.s0_copy);
+            }
             (Op::Add, T6) if insn.rs1() == 0 && insn.rs2() == RA => self.ra_in_t6 = true,
             (Op::Add, RA) if insn.rs1() == 0 && insn.rs2() == T6 => self.ra_in_t6 = false,
             _ if insn.op == Op::Sd && insn.rs1() == SP => match insn.rs2() {
@@ -113,6 +124,9 @@ impl Shape {
                 S0 if self.s0.is_none() => self.s0 = below(self.sp),
                 _ => {}
             },
+            _ if insn.op == Op::Sd && insn.rs2() == S0 && self.s0.is_none() => {
+                self.s0_copy = Some((insn.rs1(), offset));
+            }
             _ => {}
         }
     }
@@ -164,7 +178,7 @@ impl Walker<'_> {
     }
 
     fn insn(&self, pc: u64) -> Option<Insn> {
-        self.machine.peek_insn(pc).map(|(_, insn)| insn)
+        self.symbols.insn(self.machine, pc)
     }
 
     /// Address of the call instruction that returns to `ra`.
@@ -181,9 +195,9 @@ impl Walker<'_> {
     /// What the caller of a function will find when it returns.
     fn caller(&self, at: &Context, function: &Function) -> Option<Context> {
         let shape = self.shape(at.pc, function)?;
-        let sp = match (shape.sp, shape.frame) {
-            (Some(moved), _) => at.sp.wrapping_add(moved),
-            (None, Some(frame)) => at.s0.wrapping_add(frame),
+        let sp = match (shape.frame, shape.sp) {
+            (Some(frame), _) => at.s0.wrapping_add(frame),
+            (None, Some(moved)) => at.sp.wrapping_add(moved),
             (None, None) => return None,
         };
         if sp & 7 != 0 {
@@ -191,17 +205,24 @@ impl Walker<'_> {
         }
         let saved = |slot| self.machine.peek_u64(sp.wrapping_sub(slot));
         let ra = if shape.ra_in_t6 { Some(at.t6) } else { at.ra };
+        let s0 = match shape.s0_only {
+            Some((base, offset)) => {
+                self.machine.peek_u64(self.machine.state.x[base].wrapping_add(offset))
+            }
+            None => shape.s0.map_or(Some(at.s0), saved),
+        };
         Some(Context {
             pc: shape.ra.map_or(ra, saved)?,
             sp,
-            s0: shape.s0.map_or(Some(at.s0), saved)?,
+            s0: s0?,
             ra: None,
             t6: at.t6,
         })
     }
 
     /// Reads the code of a function up to `target`, along every path until one
-    /// leads there. The compiler guarantees that they all agree.
+    /// leads there. They agree, except on `sp` when only some of them allocate
+    /// an array; such a function has a frame pointer.
     fn shape(&self, target: u64, function: &Function) -> Option<Shape> {
         let size = function.size.min(LARGEST);
         // One entry per halfword.
@@ -301,7 +322,9 @@ impl Walker<'_> {
                 // The last thing to be saved.
                 (Op::Sd, _) if insn.rs1() == SP && offset == pt_regs::CAUSE => return None,
                 (Op::Ld, SP) => trapped.sp = self.machine.peek_u64(parked?)?,
-                (_, S0) => trapped.s0 = self.machine.peek_u64(at.sp.wrapping_add(pt_regs::S0))?,
+                (_, S0) if !leaving => {
+                    trapped.s0 = self.machine.peek_u64(at.sp.wrapping_add(pt_regs::S0))?;
+                }
                 _ => {}
             }
             pc += insn.bytes();

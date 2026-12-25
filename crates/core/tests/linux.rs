@@ -23,7 +23,9 @@ fn guest(name: &str) -> Vec<u8> {
 }
 
 fn symbols() -> Symbols {
-    Symbols::parse(&guest("symbols")).expect("readable symbols")
+    let mut symbols = Symbols::parse(&guest("symbols")).expect("readable symbols");
+    symbols.read_code(&guest("initramfs"));
+    symbols
 }
 
 fn power_on() -> Tape {
@@ -278,7 +280,7 @@ fn compare_stacks(line: &str, function: &str) {
         let pc = machine.state.pc;
         // Nothing there yet when the page of a program is not loaded: the fetch
         // is what traps.
-        let insn = machine.peek_insn(pc).map(|(_, insn)| insn);
+        let insn = machine.peek_insn(pc);
         if task(&tape) != watched {
             tape.run(step + 1, false);
             continue;
@@ -330,4 +332,46 @@ fn compare_stacks(line: &str, function: &str) {
 fn the_stack_is_the_calls_that_have_not_returned() {
     compare_stacks("ledger", "print_books");
     compare_stacks("ls -l /", "ls_main");
+}
+
+#[test]
+#[ignore = "needs the guest image"]
+fn stacks_reach_an_entry_point() {
+    let symbols = symbols();
+    let mut tape = boot();
+    for line in ["ls -l /", "ledger", "uname -a | cat", "ps", "echo $((6 * 7))"] {
+        command(&mut tape, line);
+    }
+    // Where the kernel, its idle task, its threads and the programs begin. A
+    // signal handler returns to code that the kernel wrote on the stack.
+    let entries = [
+        "_start",
+        "_start_c",
+        "_start_kernel",
+        "rest_init",
+        "ret_from_fork_kernel_asm",
+        "signal_handler",
+    ];
+    let (mut whole, mut gone) = (0, 0);
+    let mut rng = Rng(11);
+    for _ in 0..4000 {
+        // Before that Linux has no stack yet.
+        tape.go_to(200_000 + rng.below(tape.end() - 200_000));
+        let machine = tape.machine();
+        let frames = call_stack(machine, &symbols);
+        let last = frames.last().expect("a frame");
+        let name = symbols.find(last.pc).map_or("?", |(_, symbol)| &symbol.name);
+        if entries.contains(&name) {
+            whole += 1;
+        } else {
+            // A process that ends, or that becomes another program, loses its
+            // stack while the kernel still works for it.
+            let context = format!("{name}, step {}, {} frames", tape.step(), frames.len());
+            assert!(matches!(name, "_Exit" | "execve"), "{context}");
+            assert_eq!(machine.peek(last.sp, &mut [0]), 0, "{context}");
+            gone += 1;
+        }
+    }
+    println!("{whole} stacks to the entry point, {gone} without their memory");
+    assert!(whole > 3_500);
 }

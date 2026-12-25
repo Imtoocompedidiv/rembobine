@@ -145,6 +145,25 @@ test('the damaged account leads to the line at fault', async () => {
   await page.context().close();
 });
 
+test('the page is seen running back, from the first click on', async () => {
+  const page = await open({ reducedMotion: 'no-preference' });
+  await booted(page);
+  await command(page, 'echo rewind me', /^rewind me$/);
+  await page.evaluate(() => {
+    window.passed = new Set();
+    const counter = document.querySelector('#counter');
+    new MutationObserver(() => window.passed.add(Number(counter.textContent))).observe(counter, { childList: true });
+  });
+  await clickOn(page, 'rewind me');
+  await page.locator('#headline', { hasText: 'sends “r” to the console' }).waitFor();
+  const target = await step(page);
+  await page.waitForFunction((end) => window.passed.has(end), target);
+  // Until the click the machine idles and the counter goes up.
+  const passed = await page.evaluate(() => [...window.passed]);
+  const between = passed.slice(passed.indexOf(Math.max(...passed)) + 1, passed.indexOf(target));
+  assert.ok(between.length >= 3, `positions shown on the way back: ${between}`);
+});
+
 test('a breakpoint can be reached backwards', async () => {
   const page = await open();
   await booted(page);

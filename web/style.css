@@ -226,7 +226,7 @@ h3 { font: 640 15px/1.4 var(--sans); }
   flex: 1 0 640px;
   min-height: 0;
   display: grid;
-  grid-template: auto minmax(0, 1fr) auto / minmax(0, 11fr) minmax(0, 12fr);
+  grid-template: auto minmax(236px, 1fr) auto / minmax(0, 11fr) minmax(0, 12fr);
   gap: 12px var(--gap);
 }
 .headline { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; }

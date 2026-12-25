@@ -13,6 +13,7 @@ pub mod effect;
 mod exec;
 mod fdt;
 pub mod hart;
+mod initramfs;
 pub mod isa;
 mod machine;
 mod mmu;

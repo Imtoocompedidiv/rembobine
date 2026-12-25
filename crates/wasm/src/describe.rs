@@ -104,6 +104,7 @@ fn effect(json: &mut Json, machine: &Machine, symbols: &Symbols) {
     match next_effect(machine) {
         Effect::Internal => json.key("kind").text("none"),
         Effect::Interrupt(_) => json.key("kind").text("interrupt"),
+        Effect::Fault => json.key("kind").text("fault"),
         Effect::Load { address, size } => {
             json.key("kind").text("load");
             json.key("address").hex(address);
@@ -181,7 +182,7 @@ fn code(json: &mut Json, machine: &Machine, symbols: &Symbols, breakpoints: &[u6
     let mut before: Vec<(u64, Insn)> = Vec::new();
     let mut pc = found.map_or(here, |(_, symbol)| symbol.start);
     while pc < here {
-        let Some((_, insn)) = machine.peek_insn(pc) else { break };
+        let Some(insn) = symbols.insn(machine, pc) else { break };
         before.push((pc, insn));
         pc += insn.bytes();
     }
@@ -194,7 +195,7 @@ fn code(json: &mut Json, machine: &Machine, symbols: &Symbols, breakpoints: &[u6
     let end = found.map_or(u64::MAX, |(_, symbol)| symbol.start + symbol.size);
     let mut after = Vec::new();
     while after.len() < LINES_AFTER && pc < end {
-        let Some((_, insn)) = machine.peek_insn(pc) else { break };
+        let Some(insn) = symbols.insn(machine, pc) else { break };
         after.push((pc, insn));
         pc += insn.bytes();
     }
