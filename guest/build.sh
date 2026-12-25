@@ -88,7 +88,7 @@ stage_musl() {
 		CC=riscv64-linux-gnu-gcc CROSS_COMPILE=riscv64-linux-gnu- \
 		CFLAGS="$arch_flags -O2 $debug_flags $map_flags" \
 		LIBCC="$(riscv64-unknown-elf-gcc -march=rv64imac -mabi=lp64 -print-libgcc-file-name)"
-	grep -q 'riscv64-sf' config.mak || { echo "musl did not select soft float"; exit 1; }
+	grep -q '^SUBARCH = .*-sf' config.mak || { echo "musl did not select soft float"; exit 1; }
 	make -j"$jobs"
 	make install
 	make -C "$linux" ARCH=riscv CROSS_COMPILE=riscv64-linux-gnu- \
