@@ -275,8 +275,8 @@ impl Machine {
     ) -> Result<(), Trap> {
         if (va & 0xfff) as usize + size <= PAGE_SIZE {
             let pa = self.translate(context, va, Access::Write)?;
+            self.count_written(pa);
             if self.store_physical(pa, size, value) {
-                self.pages_written += 1;
                 self.open_fast_path(context, va, Access::Write);
             }
             return Ok(());

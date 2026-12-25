@@ -138,7 +138,7 @@ test('the damaged account leads to the line at fault', async () => {
   await page.screenshot({ path: `${shots}ledger.png` });
 
   // The caller's frame leads to the moment of the call.
-  await page.locator('#stack li button', { hasText: 'main' }).click();
+  await page.locator('#stack li button', { hasText: /^main$/ }).click();
   await page.locator('#arrival', { hasText: 'rename_account was called' }).waitFor();
   assert.equal((await functions(page))[0], 'main');
   assert.deepEqual(page.errors, []);

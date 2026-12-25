@@ -345,6 +345,8 @@ impl State {
             0x342 => self.mcause,
             0x343 => self.mtval,
             0x344 => self.pending(),
+            // No debug trigger can be selected.
+            0x7a0..=0x7a3 => 0,
             0xb00 => self.steps.wrapping_add(self.cycle_offset),
             0xb02 => self.steps.wrapping_add(self.instret_offset),
             0xb03..=0xb1f => 0,
@@ -388,7 +390,7 @@ impl State {
             }
 
             0x300 => effect = self.write_status(merge(self.mstatus, status::WRITABLE)),
-            0x301 | 0x320 | 0x323..=0x33f => {}
+            0x301 | 0x320 | 0x323..=0x33f | 0x7a0..=0x7a3 => {}
             0x302 => self.medeleg = v & 0xb3ff,
             0x303 => self.mideleg = v & S_INTERRUPTS,
             0x304 => {

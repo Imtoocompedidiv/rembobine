@@ -200,7 +200,7 @@ stage_collect() {
 	cp "$work/programs/ledger" "$work/programs/guess" "$out/elf/"
 	tar -C "$out" -cJf "$out/elf.tar.xz" --sort=name --owner=0 --group=0 --mtime="@$SOURCE_DATE_EPOCH" elf
 
-	find "$work/riscv-tests/isa" -maxdepth 1 -type f -name 'rv64*-[pv]-*' ! -name '*.dump' \
+	find "$work/riscv-tests/isa" -maxdepth 1 -type f -name 'rv64*-[pv]-*' ! -name '*.*' \
 		-exec cp {} "$out/riscv-tests/" \;
 	cp "$work/riscv-tests/LICENSE" "$out/riscv-tests/"
 	echo "$RISCV_TESTS_COMMIT" > "$out/riscv-tests/COMMIT"

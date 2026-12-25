@@ -107,39 +107,48 @@ impl Program {
     }
 
     fn read_symbols(&mut self, elf: &object::File) {
-        let sections: HashMap<_, _> =
-            elf.sections().map(|s| (s.index(), s.address() + s.size())).collect();
-        let mut found: Vec<(u64, u64, u8, String)> = Vec::new();
+        // Only what the machine loads: debugging sections have symbols too.
+        let sections: HashMap<_, _> = elf
+            .sections()
+            .filter(|s| s.address() != 0)
+            .map(|s| (s.index(), s.address() + s.size()))
+            .collect();
+        let mut found: Vec<(u64, u64, bool, String)> = Vec::new();
         for symbol in elf.symbols() {
             let (Ok(name), Some(section)) = (symbol.name(), symbol.section_index()) else { continue };
             // Local labels and the markers of the mapping symbols.
             if name.is_empty() || name.starts_with(['.', '$']) || name.starts_with("__UNIQUE_ID") {
                 continue;
             }
-            // Functions first where several symbols share an address, then
-            // variables, then the untyped labels of assembly files.
-            let rank = match symbol.kind() {
-                SymbolKind::Text if symbol.size() > 0 => 0,
-                SymbolKind::Data => 2,
-                SymbolKind::Text | SymbolKind::Label | SymbolKind::Unknown => 1,
+            let variable = match symbol.kind() {
+                SymbolKind::Data => true,
+                SymbolKind::Text | SymbolKind::Label | SymbolKind::Unknown => false,
                 _ => continue,
             };
             let Some(&end) = sections.get(&section) else { continue };
-            if symbol.address() == 0 || symbol.address() >= end {
+            if symbol.address() >= end {
                 continue;
             }
-            found.push((symbol.address(), symbol.size(), rank, name.into()));
+            // GCC marks the functions it specialised; the source does not.
+            let name = [".isra.", ".constprop."]
+                .iter()
+                .fold(name, |name, mark| name.split(mark).next().unwrap_or(name));
+            found.push((symbol.address(), symbol.size(), variable, name.into()));
         }
-        found.sort_by(|a, b| (a.0, a.2, a.3.len(), &a.3).cmp(&(b.0, b.2, b.3.len(), &b.3)));
+        // Where several symbols share an address, keep one that has a size,
+        // which the marks of the linker script lack, and the shortest name.
+        found.sort_by(|a, b| {
+            (a.0, a.1 == 0, a.2, a.3.len(), &a.3).cmp(&(b.0, b.1 == 0, b.2, b.3.len(), &b.3))
+        });
         found.dedup_by_key(|s| s.0);
         // Labels have no size: they reach to the next symbol.
         let starts: Vec<u64> = found.iter().map(|s| s.0).collect();
         self.symbols = found
             .into_iter()
             .enumerate()
-            .map(|(i, (start, size, rank, name))| {
+            .map(|(i, (start, size, variable, name))| {
                 let next = starts.get(i + 1).map_or(start + 4096, |&n| n);
-                (start, if size > 0 { size } else { next - start }, rank == 2, name)
+                (start, if size > 0 { size } else { next - start }, variable, name)
             })
             .collect();
     }
@@ -239,9 +248,11 @@ impl Program {
             let Some(name) = name_of(dwarf, unit, entry, 0)? else { continue };
             let name = self.inline_names.number(&name);
             let number = |at| entry.attr_value(at).and_then(|value| value.udata_value());
-            let file = number(gimli::DW_AT_call_file)
-                .and_then(|file| files.get(file as usize).copied())
-                .unwrap_or(0);
+            let file = match entry.attr_value(gimli::DW_AT_call_file) {
+                Some(AttributeValue::FileIndex(index)) => files.get(index as usize).copied(),
+                _ => None,
+            };
+            let file = file.unwrap_or(0);
             let line = number(gimli::DW_AT_call_line).unwrap_or(0) as u32;
             let mut ranges = dwarf.die_ranges(unit, entry)?;
             while let Some(range) = ranges.next()? {
@@ -368,7 +379,11 @@ fn source_path(comp_dir: &str, dir: &str, name: &str) -> String {
             let path = parts[root + 1..].join("/");
             if project == "linux" { path } else { format!("{project}/{path}") }
         }
-        None => format!("/{}", parts.join("/")),
+        None => match parts[..] {
+            // The example programs, compiled from guest/programs.
+            ["usr", "src", name] => format!("guest/programs/{name}"),
+            _ => format!("/{}", parts.join("/")),
+        },
     }
 }
 

@@ -21,10 +21,10 @@
   <p data-text="tagline"></p>
   <nav>
     <button type="button" id="guide" data-text="guide"></button>
-    <a href="https://github.com/Imtoocompedidiv/rembobine" data-text="source"></a>
+    <a class="source-link" href="https://github.com/Imtoocompedidiv/rembobine" data-text="source"></a>
     <div class="languages" role="group" data-label="language">
-      <button type="button" data-language="fr" lang="fr">Français</button>
-      <button type="button" data-language="en" lang="en">English</button>
+      <button type="button" data-language="fr" lang="fr" aria-label="Français">Fr<span>ançais</span></button>
+      <button type="button" data-language="en" lang="en" aria-label="English">En<span>glish</span></button>
     </div>
   </nav>
 </header>
@@ -57,6 +57,7 @@
       <p data-text="welcomeTape"></p>
       <h3 data-text="toursTitle"></h3>
       <ul id="tours"></ul>
+      <p class="more"><a href="https://github.com/Imtoocompedidiv/rembobine#readme" data-text="more"></a></p>
     </div>
     <div id="instant" hidden>
       <div class="headline">
@@ -71,6 +72,7 @@
       <section class="stack">
         <h3 data-text="stack"></h3>
         <ol id="stack"></ol>
+        <p class="aside" id="stack-note"></p>
       </section>
       <section class="code">
         <h3 id="code-title" data-text="code"></h3>

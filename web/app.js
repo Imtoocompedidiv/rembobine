@@ -283,6 +283,7 @@ async function search(parameters, found, absent) {
   if (!value) return;
   if (!value.found) trail.pop();
   arrived(value, value.found ? found(count(value.from - value.instant.step)) : absent);
+  byId('headline').scrollIntoView({ block: 'nearest' });
 }
 
 // --- Actions of the inspector ----------------------------------------------
@@ -405,7 +406,9 @@ function nextCharacterExists(step) {
 function buildTransport() {
   const bar = byId('transport');
   for (const [action, path] of Object.entries(icons)) {
-    const button = h('button', { type: 'button', 'data-action': action, onclick: () => transport[action]() });
+    const className = action.endsWith('Breakpoint') ? 'needs-breakpoint' : null;
+    const onclick = () => transport[action]();
+    const button = h('button', { type: 'button', class: className, 'data-action': action, onclick });
     button.innerHTML = `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="${path}"/></svg><span></span>`;
     bar.append(button);
   }
@@ -449,7 +452,7 @@ const guide = {
     }),
 
   async command(line) {
-    const before = terminal.length;
+    const before = terminal.sentBefore(here());
     await guide.type(`${line}\r`);
     await guide.until((text) => terminal.length > before + line.length + 2 && answered(text));
   },
@@ -606,32 +609,39 @@ addEventListener('hashchange', () => {
 
 // --- Starting --------------------------------------------------------------
 
+async function fetchFile(name) {
+  const response = await fetch(`guest/${name}`);
+  if (!response.ok) throw new Error(`${response.url} ${response.status}`);
+  return response;
+}
+
 async function fetchGuest() {
-  const names = ['linux.gz', 'initramfs.gz', 'symbols.gz'];
-  const responses = await Promise.all(names.map((name) => fetch(`guest/${name}`)));
-  const bad = responses.find((response) => !response.ok);
-  if (bad) throw new Error(`${bad.url} ${bad.status}`);
-  const total = responses.reduce((sum, response) => sum + Number(response.headers.get('content-length')), 0);
+  const sizes = await (await fetchFile('sizes.json')).json();
+  const total = Object.values(sizes).reduce((sum, size) => sum + size);
   let done = 0;
-  const progress = () =>
-    new TransformStream({
-      transform(chunk, controller) {
-        done += chunk.length;
-        byId('status').textContent = t.loading(decimals(done / 1e6, 1), decimals(total / 1e6, 1));
-        controller.enqueue(chunk);
-      },
-    });
-  const unpacked = responses.map(({ body }) =>
-    new Response(body.pipeThrough(progress()).pipeThrough(new DecompressionStream('gzip'))).bytes(),
-  );
-  const [image, initramfs, symbols] = await Promise.all(unpacked);
+  const load = async (name) => {
+    const { body } = await fetchFile(`${name}.gz`);
+    const chunks = [];
+    for (let reader = body.getReader(), part; !(part = await reader.read()).done; ) {
+      chunks.push(part.value);
+      done += part.value.length;
+      byId('status').textContent = t.loading(decimals(Math.min(done, total) / 1e6, 1), decimals(total / 1e6, 1));
+    }
+    const file = new Blob(chunks);
+    // Some servers declare the compression, and the browser then undoes it.
+    const [first, second] = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+    const packed = first === 0x1f && second === 0x8b;
+    const stream = packed ? file.stream().pipeThrough(new DecompressionStream('gzip')) : file.stream();
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  };
+  const [image, initramfs, symbols] = await Promise.all(['linux', 'initramfs', 'symbols'].map(load));
   return { image, initramfs, symbols };
 }
 
 async function fetchSources() {
   for (const name of ['ledger.c', 'guess.c']) {
     const response = await fetch(`guest/${name}`);
-    if (response.ok) sources[name] = (await response.text()).split('\n');
+    if (response.ok) sources[`guest/programs/${name}`] = (await response.text()).split('\n');
   }
 }
 

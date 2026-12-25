@@ -2,14 +2,17 @@
 // the memory written there; the light part is the share of ordinary programs,
 // the dark part the kernel's. Takes that left the current one lie below it.
 
-const BAND = 60;
 const LANE = 12;
 const LANES = 4;
 const EDGE = 16;
 // Blank tape shown when the machine starts, in steps.
-const SHORTEST = 120e6;
+const SHORTEST = 24e6;
 
 export class Tape {
+  get band() {
+    return this.width < 700 ? 40 : 60;
+  }
+
   // `travel(step, take)` is called while the visitor drags.
   constructor(element, { travel }) {
     this.element = element;
@@ -83,6 +86,7 @@ export class Tape {
   draw() {
     const { canvas, element } = this;
     this.width = element.clientWidth;
+    const BAND = this.band;
     const lanes = this.lanes();
     this.laneList = lanes;
     const height = BAND + 14 + (lanes.length ? lanes.length * LANE + 2 : 0);
@@ -155,8 +159,8 @@ export class Tape {
   }
 
   drawActivity(paint, top, kernel, user) {
-    const middle = top + BAND / 2;
-    const reach = BAND / 2 - 5;
+    const middle = top + this.band / 2;
+    const reach = this.band / 2 - 5;
     const perPixel = this.span / (this.width - 2 * EDGE);
     for (const { take, from, to } of this.lineage(this.current)) {
       const epochs = this.epochs[take];
@@ -193,9 +197,9 @@ export class Tape {
     const x = event.clientX - box.left;
     const y = event.clientY - box.top;
     const step = Math.round(((x - EDGE) / (this.width - 2 * EDGE)) * this.span);
-    const lane = this.laneList?.[Math.floor((y - 8 - BAND - 4) / LANE)];
+    const lane = this.laneList?.[Math.floor((y - 8 - this.band - 4) / LANE)];
     const other = lane?.find((s) => step >= s.from - this.span / 100 && step <= s.to + this.span / 100);
-    const take = y > 8 + BAND + 4 && other ? other.take : this.current;
+    const take = y > 8 + this.band + 4 && other ? other.take : this.current;
     const end = this.takes[take].end;
     return { take, step: Math.max(0, Math.min(end, step)) };
   }

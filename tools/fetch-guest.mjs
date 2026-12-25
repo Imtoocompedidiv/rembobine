@@ -70,12 +70,20 @@ execFileSync('cargo', [...pack, ...programs.map((name) => `${name}=${join(guest,
   stdio: 'inherit',
 });
 
-for (const name of ['linux', 'initramfs']) {
-  const compressed = readFileSync(join(guest, `${name}.gz`));
-  writeFileSync(join(guest, name), gunzipSync(compressed));
-  writeFileSync(join(page, `${name}.gz`), compressed);
+const delivered = {
+  linux: readFileSync(join(guest, 'linux.gz')),
+  initramfs: readFileSync(join(guest, 'initramfs.gz')),
+  symbols: gzipSync(readFileSync(symbols), { level: 9 }),
+};
+writeFileSync(join(guest, 'linux'), gunzipSync(delivered.linux));
+writeFileSync(join(guest, 'initramfs'), gunzipSync(delivered.initramfs));
+// Servers may not say how long a file is, so the page is told in advance.
+const sizes = {};
+for (const [name, bytes] of Object.entries(delivered)) {
+  writeFileSync(join(page, `${name}.gz`), bytes);
+  sizes[name] = bytes.length;
 }
-writeFileSync(join(page, 'symbols.gz'), gzipSync(readFileSync(symbols), { level: 9 }));
+writeFileSync(join(page, 'sizes.json'), `${JSON.stringify(sizes)}\n`);
 // The page shows the source of the example programs beside their code.
 for (const name of ['ledger.c', 'guess.c']) {
   copyFileSync(join(root, 'guest', 'programs', name), join(page, name));

@@ -263,9 +263,10 @@ pub extern "C" fn activity(take: usize, skip: usize) -> usize {
     answer(describe::activity(&session().tape, take, skip))
 }
 
-/// Describes `len` bytes of guest memory at a virtual address.
+/// Describes `len` bytes of guest memory at a virtual address. (The module
+/// already exports its own memory under the name `memory`.)
 #[no_mangle]
-pub extern "C" fn memory(address: u64, len: usize) -> usize {
+pub extern "C" fn guest_memory(address: u64, len: usize) -> usize {
     let Session { tape, symbols, .. } = session();
     answer(describe::memory(tape.machine(), symbols, address, len.min(4096)))
 }

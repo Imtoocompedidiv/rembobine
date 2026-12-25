@@ -153,7 +153,7 @@ fn a_character_leads_to_the_code_that_sent_it() {
     let stack = functions(&tape, &symbols);
     assert_in_order(
         &stack,
-        &["hvc_push", "n_tty_write", "vfs_write", "do_trap_ecall_u", "handle_exception", "main"],
+        &["hvc_push", "n_tty_write", "tty_write", "do_trap_ecall_u", "handle_exception", "main"],
     );
     let process = current_process(tape.machine(), &symbols).expect("a process");
     assert_eq!(process.name, "ledger");

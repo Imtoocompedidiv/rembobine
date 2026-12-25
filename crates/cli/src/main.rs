@@ -27,6 +27,10 @@ fn main() {
     std::process::exit(!ok as i32);
 }
 
+/// Tests of optional features that the machine does not have.
+const SKIPPED: [(&str, &str); 1] =
+    [("rv64mi-p-pmpaddr", "it assumes physical memory protection, and the machine has none")];
+
 /// Runs every ELF file of a directory as an official ISA test: the program
 /// reports by writing to its `tohost` symbol, 1 for success.
 fn test(dir: &Path) -> bool {
@@ -36,10 +40,15 @@ fn test(dir: &Path) -> bool {
         .filter(|path| path.file_name().is_some_and(|n| n.to_string_lossy().starts_with("rv64")))
         .collect();
     files.sort();
-    let mut failed = 0;
+    let (mut failed, mut skipped) = (0, 0);
     let mut passed: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for path in &files {
         let name = path.file_name().expect("file name").to_string_lossy().into_owned();
+        if let Some((_, reason)) = SKIPPED.iter().find(|(skipped, _)| *skipped == name) {
+            println!("{name}: skipped, {reason}");
+            skipped += 1;
+            continue;
+        }
         // rv64ui-p-add: suite, environment, test.
         let split = name.match_indices('-').nth(1).map_or(name.len(), |(at, _)| at);
         match test_one(&std::fs::read(path).expect("readable test")) {
@@ -56,7 +65,7 @@ fn test(dir: &Path) -> bool {
     for (suite, names) in &passed {
         println!("{suite}: {} passed: {}", names.len(), names.join(" "));
     }
-    println!("{} passed, {failed} failed", files.len() - failed);
+    println!("{} passed, {failed} failed, {skipped} skipped", files.len() - failed - skipped);
     failed == 0 && !files.is_empty()
 }
 

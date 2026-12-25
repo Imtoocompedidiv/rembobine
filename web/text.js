@@ -30,6 +30,7 @@ const texts = {
     welcomeTape:
       'The tape below holds its whole life. Drag along it to see any instant again. If you type something in the past, the story takes another course from there and the first one is kept.',
     toursTitle: 'Guided tours',
+    more: 'How it works, and the source code',
 
     stack: 'How it got here',
     code: 'Code',
@@ -87,7 +88,7 @@ const texts = {
     },
 
     goToCall: (name) => `Go to the moment ${name} was called`,
-    inlined: 'inlined',
+    inlined: 'Functions in grey are inlined in their caller.',
     crossings: {
       'system call': 'System call',
       'timer interrupt': 'Timer interrupt',
@@ -226,6 +227,7 @@ const texts = {
     welcomeTape:
       'La bande, en bas, contient toute sa vie. Faites-la glisser pour revoir n’importe quel instant. Si vous tapez quelque chose dans le passé, l’histoire prend un autre cours à partir de là et la première est conservée.',
     toursTitle: 'Visites guidées',
+    more: 'Comment ça marche, et le code source',
 
     stack: 'Comment on est arrivé là',
     code: 'Code',
@@ -283,7 +285,7 @@ const texts = {
     },
 
     goToCall: (name) => `Aller au moment où ${name} a été appelée`,
-    inlined: 'intégrée',
+    inlined: 'En gris, les fonctions intégrées à leur appelante.',
     crossings: {
       'system call': 'Appel système',
       'timer interrupt': 'Interruption d’horloge',

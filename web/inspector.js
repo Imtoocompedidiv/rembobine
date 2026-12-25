@@ -4,11 +4,14 @@
 import { byId, h } from './dom.js';
 import { count, decimals, t } from './text.js';
 
-const SOURCES = {
-  linux: 'https://elixir.bootlin.com/linux/v6.18.70/source/',
-  busybox: 'https://elixir.bootlin.com/busybox/1.37.0/source/',
-  musl: 'https://elixir.bootlin.com/musl/v1.2.5/source/',
-};
+// Where the sources can be read, by the first folder of their path. Kernel
+// paths have no prefix of their own.
+const SOURCES = [
+  ['busybox/', 'https://elixir.bootlin.com/busybox/1.37.0/source/'],
+  ['musl/', 'https://elixir.bootlin.com/musl/v1.2.5/source/'],
+  ['guest/', 'https://github.com/Imtoocompedidiv/rembobine/blob/main/guest/'],
+  ['', 'https://elixir.bootlin.com/linux/v6.18.70/source/'],
+];
 const PAGE = 16 * 8;
 
 export class Inspector {
@@ -28,7 +31,9 @@ export class Inspector {
   }
 
   show(instant, arrival) {
-    this.previous = this.instant?.registers;
+    // After a single step, the registers it changed stand out.
+    const neighbour = this.instant && Math.abs(this.instant.step - instant.step) === 1;
+    this.previous = neighbour ? this.instant.registers : null;
     this.instant = instant;
     this.arrival = arrival;
     this.render();
@@ -78,21 +83,21 @@ export class Inspector {
             reachable
               ? h('button', { type: 'button', title: t.goToCall(calledFrom(stack, frame)), onclick: go }, name)
               : h('span', {}, name),
-            active.inlined && h('small', {}, t.inlined),
-            sourceLink(active, frame.program),
+            sourceLink(active),
           ),
         );
       }
     }
     if (!items.length) items.push(h('li', { class: 'empty' }, t.noStack));
     byId('stack').replaceChildren(...items);
+    const merged = stack.some((frame) => frame.functions.some((active) => active.inlined));
+    byId('stack-note').textContent = merged ? t.inlined : '';
   }
 
   // --- Code ----------------------------------------------------------------
 
   renderCode() {
-    const { code, pc, stack } = this.instant;
-    const program = stack[0]?.program;
+    const { code, pc } = this.instant;
     const list = byId('code');
     const rows = [];
     let place = null;
@@ -101,7 +106,7 @@ export class Inspector {
         place = `${line.file}:${line.line}`;
         const text = this.source(line.file, line.line);
         rows.push(
-          h('div', { class: 'place' }, sourceLink(line, program) ?? place, text && h('code', {}, text)),
+          h('div', { class: 'place' }, sourceLink(line) ?? place, text && h('code', {}, text)),
         );
       }
       const here = line.pc === pc;
@@ -124,9 +129,10 @@ export class Inspector {
           h('span', { class: 'operands' }, line.operands, line.symbol && h('i', {}, ` ${symbolName(line)}`)),
         ),
       );
+      if (here) rows.push(this.operandValues(line));
     }
     if (!rows.length) rows.push(h('p', { class: 'empty' }, t.noCode));
-    list.replaceChildren(...rows);
+    list.replaceChildren(...rows.filter(Boolean));
     const here = list.querySelector('.here');
     if (here) list.scrollTop = here.offsetTop - list.clientHeight / 2 + here.offsetHeight;
 
@@ -137,6 +143,16 @@ export class Inspector {
         ? [' ', h('button', { type: 'button', onclick: () => this.actions.clearBreakpoints() }, t.clearBreakpoints)]
         : []),
     );
+  }
+
+  // What the registers named by the present instruction hold.
+  operandValues({ mnemonic, operands }) {
+    const named = mnemonic === 'ecall' ? ['a7', 'a0', 'a1', 'a2'] : operands.match(/\b[ast]\d+\b|\b(ra|sp|gp|tp)\b/g);
+    const values = [...new Set(named)].map((name) => {
+      const register = this.instant.registers.find((r) => r.name === name);
+      return `${name} = ${register.symbol ? symbolName(register) : shortValue(register.value)}`;
+    });
+    return values.length ? h('div', { class: 'operand-values' }, values.join(', ')) : null;
   }
 
   // --- Registers -----------------------------------------------------------
@@ -351,6 +367,12 @@ export class Inspector {
 
 export const hex = (digits) => `0x${digits}`;
 
+// Small numbers in decimal, the rest as addresses.
+function shortValue(digits) {
+  const value = BigInt(`0x${digits}`);
+  return value < 1n << 32n ? count(value) : hex(digits);
+}
+
 const printable = (byte) => (byte >= 0x20 && byte < 0x7f ? String.fromCharCode(byte) : '·');
 
 export function symbolName({ symbol, offset }) {
@@ -368,9 +390,7 @@ function headline({ step, effect, code, pc, stopped }) {
   const { kind } = effect;
   if (kind === 'print') return t.headline.print(n, characterName(effect.byte));
   if (kind === 'store' || (kind === 'load' && effect.value !== undefined)) {
-    const value = BigInt(`0x${effect.value}`);
-    const shown = value < 10n ? String(value) : value < 1n << 32n ? count(value) : hex(effect.value);
-    return t.headline[kind](n, shown, effect.symbol ? symbolName(effect) : hex(effect.address));
+    return t.headline[kind](n, shortValue(effect.value), effect.symbol ? symbolName(effect) : hex(effect.address));
   }
   if (kind === 'syscall') return t.headline.syscall(n, effect.name ?? `#${effect.number}`);
   if (kind !== 'none' && t.headline[kind]) return t.headline[kind](n);
@@ -400,13 +420,11 @@ function calledFrom(stack, frame) {
   return above?.functions.at(-1)?.name ?? hex(above?.pc ?? frame.pc);
 }
 
-function sourceLink({ file, line }, program) {
-  if (!file) return null;
+function sourceLink({ file, line }) {
+  // Compilers record a few files that no project contains.
+  if (!file || file.startsWith('/')) return null;
+  const [prefix, site] = SOURCES.find(([start]) => file.startsWith(start));
+  const href = `${site}${file.slice(prefix.length)}#L${line}`;
   const label = `${file.split('/').pop()}:${line}`;
-  const [, musl] = file.match(/^musl-[\d.]+\/(.*)/) ?? [];
-  let url = null;
-  if (musl) url = SOURCES.musl + musl;
-  else if (program === 'linux' || program === 'busybox') url = SOURCES[program] + file;
-  if (!url) return h('span', { class: 'source' }, label);
-  return h('a', { class: 'source', href: `${url}#L${line}`, target: '_blank', rel: 'noopener' }, label);
+  return h('a', { class: 'source', href, target: '_blank', rel: 'noopener' }, label);
 }

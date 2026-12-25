@@ -593,7 +593,7 @@ struct LastResult {
 impl LastResult {
     fn settle(&mut self, now: u64, pc: u64, state: &State) {
         if let Some((step, from)) = self.attempt.take() {
-            let trapped = now == step + 1 && pc == state.stvec && state.sepc == from;
+            let trapped = now == step + 1 && pc == state.stvec & !3 && state.sepc == from;
             if !trapped {
                 self.last = Some(step);
             }

@@ -126,7 +126,7 @@ export class Machine {
   }
 
   memory(address, length) {
-    return this.json(this.wasm.memory(address, length));
+    return this.json(this.wasm.guest_memory(address, length));
   }
 
   findSymbols(part) {

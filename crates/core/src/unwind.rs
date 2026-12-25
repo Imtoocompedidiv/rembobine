@@ -103,6 +103,10 @@ impl Walker<'_> {
             } else {
                 self.follow_frame_pointer(&at)
             };
+            // Nothing called the first function of a program, whatever `ra` says.
+            if matches!(function.name, "_start" | "_start_c") {
+                break;
+            }
             let Some(caller) = caller.filter(|c| c.pc != 0 && c.sp >= at.sp) else { break };
             let Some(call) = self.call_before(caller.pc) else { break };
             at = Context { pc: call, ..caller };
@@ -158,7 +162,7 @@ impl Walker<'_> {
         // whether ra was saved, whether s0 was set.
         let (mut pc, mut moved, mut ra_saved, mut fp_set) = (start, 0i64, false, false);
         for _ in 0..PROLOGUE {
-            if pc >= at.pc || fp_set {
+            if pc >= at.pc {
                 break;
             }
             let insn = self.insn(pc)?;
@@ -166,6 +170,10 @@ impl Walker<'_> {
                 Op::Addi if insn.rd() == SP && insn.rs1() == SP => moved -= insn.imm as i64,
                 Op::Sd if insn.rs1() == SP && insn.rs2() == RA => ra_saved = true,
                 Op::Addi if insn.rd() == S0 && insn.rs1() == SP => fp_set = true,
+                // The compiler mixes the first lines of the function with its
+                // prologue, but not past a jump.
+                Op::Jal | Op::Jalr | Op::Beq | Op::Bne => break,
+                Op::Blt | Op::Bge | Op::Bltu | Op::Bgeu => break,
                 _ => {}
             }
             pc += insn.bytes();

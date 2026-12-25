@@ -45,9 +45,11 @@ pub struct Machine {
     pub(crate) firmware: bool,
     pub(crate) watch: Option<Watch>,
     pub(crate) sent: Vec<Sent>,
-    /// Pages opened for writing, a measure of activity for the drawing of the
-    /// tape. Not part of the machine: replays may count differently.
+    /// Distinct pages written in the present epoch, for the drawing of the
+    /// tape, and for each page the last epoch where it was counted (from 1).
+    /// Not part of the machine.
     pub(crate) pages_written: u32,
+    counted_in: Vec<u32>,
 }
 
 impl Machine {
@@ -63,6 +65,7 @@ impl Machine {
             watch: None,
             sent: Vec::new(),
             pages_written: 0,
+            counted_in: vec![0; ram.pages()],
             ram,
         }
     }
@@ -216,6 +219,18 @@ impl Machine {
         self.state = state.clone();
         self.tlb.flush();
         self.sent.clear();
+        self.counted_in.fill(0);
+    }
+
+    /// Notes that a page is written. The TLB starts each epoch empty, so the
+    /// first store to a page in an epoch always comes here.
+    pub(crate) fn count_written(&mut self, pa: u64) {
+        let epoch = (self.state.steps / EPOCH) as u32 + 1;
+        let page = (pa - RAM_BASE) as usize / PAGE_SIZE;
+        if self.counted_in[page] != epoch {
+            self.counted_in[page] = epoch;
+            self.pages_written += 1;
+        }
     }
 
     pub(crate) fn load(&mut self, pa: u64, data: &[u8]) {
