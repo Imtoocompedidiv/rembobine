@@ -367,7 +367,7 @@ form input { flex: 0 1 260px; min-width: 0; min-height: 32px; padding: 4px 8px; 
 
 .takes { justify-self: end; padding-right: var(--gap); text-align: right; }
 .takes label { margin-right: 6px; font-size: 14px; }
-.takes select { max-width: 250px; min-height: 28px; padding: 2px 6px; background: var(--deck-key); color: var(--deck-ink); border: 1px solid #6f7775; border-radius: 3px; font-size: 14px; }
+.takes select { max-width: 250px; text-overflow: ellipsis; min-height: 28px; padding: 2px 6px; background: var(--deck-key); color: var(--deck-ink); border: 1px solid #6f7775; border-radius: 3px; font-size: 14px; }
 .takes select:disabled { border-color: transparent; opacity: 1; }
 
 .tape {

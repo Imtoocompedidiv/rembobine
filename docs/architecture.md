@@ -71,7 +71,7 @@ The WebAssembly module is 270 kB and exports plain functions (`crates/wasm`). Th
 
 `tape.rs` records the machine and takes it back. It keeps the typed characters, the characters sent with their steps, and snapshots.
 
-**Snapshots.** An image of memory is a two-level table of page numbers in a store (`pages.rs`). Capturing one copies the pages written since the last, and the table blocks that lead to them; the rest is shared and reference counted. After a loop that ran for 1.19 billion steps, 614 snapshots of a 64 MB machine occupied 67 MB in total.
+**Snapshots.** The recorder takes one every 2^20 steps in a short session, then less often as the session gets longer, one for each 256th of its length. An image of memory is a two-level table of page numbers in a store (`pages.rs`). Capturing one copies the pages written since the last, and the table blocks that lead to them; the rest is shared and reference counted. After a loop that ran for 1.19 billion steps, 614 snapshots of a 64 MB machine occupied 67 MB in total.
 
 **Going to a step** restores the last snapshot before it and runs forward. Restoring only copies the pages that differ from what is in memory. The replay uses the same code as the recording, and checks itself on the way: characters sent must be those on record, and when a replay crosses a snapshot, the registers must agree with it. `divergences()` counts disagreements, and tests require zero.
 
