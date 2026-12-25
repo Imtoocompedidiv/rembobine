@@ -100,8 +100,8 @@ test('a click on a character leads to the instruction that sent it', async () =>
   await command(page, 'echo another course', /^another course$/);
   assert.equal(await page.locator('#takes option').count(), 2);
   await page.locator('#takes').selectOption('0');
-  await page.locator('#rows > div', { hasText: /^rewind me$/ }).waitFor();
-  assert.equal(await page.locator('#rows > div', { hasText: /^another course$/ }).count(), 0);
+  await page.locator('#rows > div', { hasText: /^another course$/ }).waitFor({ state: 'detached' });
+  assert.equal(await page.locator('#rows > div', { hasText: /^rewind me$/ }).count(), 1);
   assert.deepEqual(page.errors, []);
   await page.context().close();
 });
