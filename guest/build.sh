@@ -99,7 +99,7 @@ stage_busybox() {
 	cd "$busybox"
 	make mrproper >/dev/null
 	make allnoconfig >/dev/null
-	sed -n 's/^\(CONFIG_[A-Z0-9_]*\)=.*/\1/p' "$here/busybox.config" > wanted
+	sed -n 's/^\(CONFIG_[A-Za-z0-9_]*\)=.*/\1/p' "$here/busybox.config" > wanted
 	grep -vwFf wanted .config > kept
 	cat kept "$here/busybox.config" > .config
 	yes '' | make oldconfig >/dev/null || true
