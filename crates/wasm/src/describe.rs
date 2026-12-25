@@ -4,12 +4,27 @@ use crate::json::Json;
 use rembobine::disasm::{disassemble, REGISTER_NAMES};
 use rembobine::effect::{next_effect, system_call_name, trap_name, Effect};
 use rembobine::isa::Insn;
-use rembobine::symbols::{Kind, Place, Symbols};
+use rembobine::symbols::{Place, Symbols};
 use rembobine::unwind::{call_stack, current_process, names, Entered};
 use rembobine::{Machine, Mode, Tape, EPOCH};
 
 const LINES_BEFORE: usize = 24;
 const LINES_AFTER: usize = 40;
+/// Most of a buffer that is quoted when a program writes it.
+const QUOTED: usize = 40;
+
+/// What the supervisor sees of its own state.
+const CONTROLS: [(&str, u32); 9] = [
+    ("sstatus", 0x100),
+    ("sie", 0x104),
+    ("sip", 0x144),
+    ("stvec", 0x105),
+    ("sepc", 0x141),
+    ("scause", 0x142),
+    ("stval", 0x143),
+    ("sscratch", 0x140),
+    ("satp", 0x180),
+];
 
 pub fn instant(tape: &Tape, symbols: &Symbols, breakpoints: &[u64]) -> Vec<u8> {
     let machine = tape.machine();
@@ -18,9 +33,7 @@ pub fn instant(tape: &Tape, symbols: &Symbols, breakpoints: &[u64]) -> Vec<u8> {
     json.object(|json| {
         json.key("step").number(state.steps as f64);
         json.key("end").number(tape.end() as f64);
-        json.key("take").number(tape.current() as f64);
         json.key("clock").number(state.ticks() as f64 / 1e4);
-        json.key("sentBefore").number(tape.sent_before() as f64);
         json.key("pc").hex(state.pc);
         json.key("mode").text(match state.mode {
             Mode::User => "user",
@@ -42,18 +55,17 @@ pub fn instant(tape: &Tape, symbols: &Symbols, breakpoints: &[u64]) -> Vec<u8> {
             }
         });
         json.key("controls").array(|json| {
-            for (name, v) in [
-                ("sstatus", state.mstatus),
-                ("sepc", state.sepc),
-                ("scause", state.scause),
-                ("stval", state.stval),
-                ("satp", state.satp),
-                ("stvec", state.stvec),
-                ("sscratch", state.sscratch),
-            ] {
+            // A program may not read these; the supervisor's view is the same.
+            let mut supervisor = state.clone();
+            supervisor.mode = Mode::Supervisor;
+            for (name, csr) in CONTROLS {
+                let v = supervisor.read_csr(csr).unwrap_or(0);
                 json.object(|json| {
                     json.key("name").text(name);
                     value(json, symbols, v);
+                    if name == "scause" {
+                        json.key("trap").text(trap_name(v));
+                    }
                 });
             }
         });
@@ -81,9 +93,11 @@ fn symbol(json: &mut Json, symbols: &Symbols, address: u64) {
     if let Some((_, symbol)) = symbols.find(address) {
         json.key("symbol").text(&symbol.name);
         json.key("offset").number((address - symbol.start) as f64);
-        json.key("variable").boolean(symbol.kind == Kind::Variable);
     }
 }
+
+/// The Linux system call that sends a buffer to a file.
+const WRITE: u64 = 64;
 
 fn effect(json: &mut Json, machine: &Machine, symbols: &Symbols) {
     let state = &machine.state;
@@ -93,17 +107,15 @@ fn effect(json: &mut Json, machine: &Machine, symbols: &Symbols) {
         Effect::Load { address, size } => {
             json.key("kind").text("load");
             json.key("address").hex(address);
-            json.key("size").number(size as f64);
             let mut bytes = [0; 8];
             if machine.peek(address, &mut bytes[..size as usize]) == size as usize {
                 json.key("value").hex(u64::from_le_bytes(bytes));
             }
             symbol(json, symbols, address);
         }
-        Effect::Store { address, size, value } => {
+        Effect::Store { address, value, .. } => {
             json.key("kind").text("store");
             json.key("address").hex(address);
-            json.key("size").number(size as f64);
             json.key("value").hex(value);
             symbol(json, symbols, address);
         }
@@ -112,21 +124,20 @@ fn effect(json: &mut Json, machine: &Machine, symbols: &Symbols) {
             json.key("byte").number(byte as f64);
         }
         Effect::ReadConsole => json.key("kind").text("read"),
-        Effect::SetTimer(tick) => {
-            json.key("kind").text("timer");
-            json.key("clock").number(tick as f64 / 1e4);
-        }
-        Effect::Firmware(extension) => {
-            json.key("kind").text("firmware");
-            json.key("extension").hex(extension);
-        }
+        Effect::SetTimer(_) => json.key("kind").text("timer"),
+        Effect::Firmware(_) => json.key("kind").text("firmware"),
         Effect::SystemCall { number } => {
             json.key("kind").text("syscall");
             json.key("number").number(number as f64);
             if let Some(name) = system_call_name(number) {
                 json.key("name").text(name);
             }
-            json.key("arguments").array(|json| state.x[10..13].iter().for_each(|&v| json.hex(v)));
+            if number == WRITE {
+                let mut bytes = [0; QUOTED];
+                let wanted = state.x[12].min(QUOTED as u64) as usize;
+                let read = machine.peek(state.x[11], &mut bytes[..wanted]);
+                json.key("text").text(&String::from_utf8_lossy(&bytes[..read]));
+            }
         }
         Effect::Sleep => json.key("kind").text("sleep"),
     }
@@ -146,9 +157,8 @@ fn stack(json: &mut Json, machine: &Machine, symbols: &Symbols) {
                     json.key("cause").text(trap_name(cause));
                 }
             }
-            if let Some((program, symbol)) = symbols.find(frame.pc) {
+            if let Some((program, _)) = symbols.find(frame.pc) {
                 json.key("program").text(&program.name);
-                json.key("offset").number((frame.pc - symbol.start) as f64);
             }
             json.key("functions").array(|json| {
                 for active in names(symbols, &frame) {
@@ -168,11 +178,11 @@ fn stack(json: &mut Json, machine: &Machine, symbols: &Symbols) {
 fn code(json: &mut Json, machine: &Machine, symbols: &Symbols, breakpoints: &[u64]) {
     let here = machine.state.pc;
     let found = symbols.find(here);
-    let mut before: Vec<(u64, u32, Insn)> = Vec::new();
+    let mut before: Vec<(u64, Insn)> = Vec::new();
     let mut pc = found.map_or(here, |(_, symbol)| symbol.start);
     while pc < here {
-        let Some((bits, insn)) = machine.peek_insn(pc) else { break };
-        before.push((pc, bits, insn));
+        let Some((_, insn)) = machine.peek_insn(pc) else { break };
+        before.push((pc, insn));
         pc += insn.bytes();
     }
     // Data between instructions can throw the count off; then start here.
@@ -184,24 +194,18 @@ fn code(json: &mut Json, machine: &Machine, symbols: &Symbols, breakpoints: &[u6
     let end = found.map_or(u64::MAX, |(_, symbol)| symbol.start + symbol.size);
     let mut after = Vec::new();
     while after.len() < LINES_AFTER && pc < end {
-        let Some((bits, insn)) = machine.peek_insn(pc) else { break };
-        after.push((pc, bits, insn));
+        let Some((_, insn)) = machine.peek_insn(pc) else { break };
+        after.push((pc, insn));
         pc += insn.bytes();
     }
 
-    for (pc, bits, insn) in before.into_iter().chain(after) {
+    for (pc, insn) in before.into_iter().chain(after) {
         let text = disassemble(pc, insn);
         json.object(|json| {
             json.key("pc").hex(pc);
-            json.key("bits").text(&if insn.bytes() == 2 {
-                format!("{bits:04x}")
-            } else {
-                format!("{bits:08x}")
-            });
             json.key("mnemonic").text(text.mnemonic);
             json.key("operands").text(&text.operands);
             if let Some(target) = text.target {
-                json.key("target").hex(target);
                 symbol(json, symbols, target);
             }
             if breakpoints.contains(&pc) {
@@ -256,7 +260,6 @@ pub fn memory(machine: &Machine, symbols: &Symbols, address: u64, len: usize) ->
     let mut json = Json::default();
     json.object(|json| {
         json.key("address").hex(address);
-        json.key("mapped").number(mapped as f64);
         symbol(json, symbols, address);
         json.key("bytes").array(|json| {
             bytes[..mapped].iter().for_each(|&byte| json.number(byte as f64));

@@ -300,6 +300,12 @@ h3 { font: 640 15px/1.4 var(--sans); }
 .grid [aria-pressed='true'], .grid [aria-pressed='true'] b { background: var(--action); color: #fff; }
 .grid [aria-pressed='true'] i { color: #c6d6e8; }
 
+.values dl { margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 0 20px; }
+.values dl div { display: flex; gap: 8px; line-height: 26px; }
+.values dt { flex: none; width: 9ch; font: 400 12.5px/26px var(--mono); color: var(--ink-soft); }
+.values dd { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
+.values dd code { font-size: 12.5px; }
+
 .detail { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-height: 40px; padding-top: 6px; font-size: 15px; }
 .detail p { overflow-wrap: anywhere; }
 .detail b { font-family: var(--mono); }

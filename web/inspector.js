@@ -51,6 +51,7 @@ export class Inspector {
     this.renderStack();
     this.renderCode();
     this.renderRegisters();
+    this.renderControl();
   }
 
   // --- Call stack ----------------------------------------------------------
@@ -164,7 +165,7 @@ export class Inspector {
   // --- Registers -----------------------------------------------------------
 
   tabs() {
-    const tabs = [byId('tab-registers'), byId('tab-memory')];
+    const tabs = ['registers', 'control', 'memory'].map((name) => byId(`tab-${name}`));
     this.select = (chosen) => {
       for (const tab of tabs) {
         const selected = tab === chosen;
@@ -172,13 +173,14 @@ export class Inspector {
         tab.tabIndex = selected ? 0 : -1;
         byId(tab.getAttribute('aria-controls')).hidden = !selected;
       }
-      if (chosen === tabs[1]) this.loadMemory();
+      if (chosen.id === 'tab-memory') this.loadMemory();
     };
     for (const tab of tabs) {
       tab.addEventListener('click', () => this.select(tab));
       tab.addEventListener('keydown', (event) => {
-        if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
-        const other = tabs[1 - tabs.indexOf(tab)];
+        const by = { ArrowLeft: tabs.length - 1, ArrowRight: 1 }[event.key];
+        if (!by) return;
+        const other = tabs[(tabs.indexOf(tab) + by) % tabs.length];
         this.select(other);
         other.focus();
       });
@@ -232,6 +234,19 @@ export class Inspector {
       index > 0 &&
         h('button', { type: 'button', onclick: () => this.actions.whoSet(index, register.name) }, t.whoSet),
       value > 0xffffn && h('button', { type: 'button', onclick: () => this.look(register.value) }, t.seeMemory),
+    );
+  }
+
+  // Control registers, each with what it says in words.
+  renderControl() {
+    byId('control').replaceChildren(
+      h(
+        'dl',
+        {},
+        ...this.instant.controls.map((register) =>
+          h('div', {}, h('dt', {}, register.name), h('dd', {}, h('code', {}, hex(register.value)), ' ', meaning(register))),
+        ),
+      ),
     );
   }
 
@@ -399,10 +414,33 @@ function headline({ step, effect, code, pc, stopped }) {
   if (kind === 'store' || (kind === 'load' && effect.value !== undefined)) {
     return t.headline[kind](n, shortValue(effect.value), effect.symbol ? symbolName(effect) : hex(effect.address));
   }
+  if (kind === 'syscall' && effect.text?.trim()) return t.headline.write(n, t.quoted(firstLine(effect.text)));
   if (kind === 'syscall') return t.headline.syscall(n, effect.name ?? `#${effect.number}`);
   if (kind !== 'none' && t.headline[kind]) return t.headline[kind](n);
   const here = code.find((line) => line.pc === pc);
   return t.headline.none(n, here ? `${here.mnemonic} ${here.operands}`.trim() : '?');
+}
+
+function firstLine(text) {
+  const [line, ...more] = text.trim().split('\n');
+  return more.length ? `${line}…` : line;
+}
+
+const FLAGS = {
+  sstatus: { 1: 'SIE', 5: 'SPIE', 8: 'SPP', 18: 'SUM', 19: 'MXR' },
+  sie: { 1: 'SSIE', 5: 'STIE', 9: 'SEIE' },
+  sip: { 1: 'SSIP', 5: 'STIP', 9: 'SEIP' },
+};
+
+function meaning({ name, value, trap, symbol, offset }) {
+  const bits = BigInt(`0x${value}`);
+  if (FLAGS[name]) {
+    const set = Object.entries(FLAGS[name]).filter(([bit]) => (bits >> BigInt(bit)) & 1n);
+    return set.map(([, flag]) => flag).join(' ');
+  }
+  if (name === 'scause') return t.crossings[trap] ?? trap;
+  if (name === 'satp') return bits >> 60n === 8n ? t.pageTable(hex(((bits & ((1n << 44n) - 1n)) << 12n).toString(16))) : t.noPaging;
+  return symbol ? symbolName({ symbol, offset }) : '';
 }
 
 function where({ mode, process, clock }) {

@@ -82,9 +82,11 @@
       <section class="values">
         <div class="tabs" role="tablist" data-label="values">
           <button type="button" role="tab" id="tab-registers" aria-controls="registers" aria-selected="true" data-text="registers"></button>
+          <button type="button" role="tab" id="tab-control" aria-controls="control" aria-selected="false" tabindex="-1" data-text="control"></button>
           <button type="button" role="tab" id="tab-memory" aria-controls="memory" aria-selected="false" tabindex="-1" data-text="memory"></button>
         </div>
         <div id="registers" role="tabpanel" aria-labelledby="tab-registers"></div>
+        <div id="control" role="tabpanel" aria-labelledby="tab-control" hidden></div>
         <div id="memory" role="tabpanel" aria-labelledby="tab-memory" hidden></div>
       </section>
     </div>
