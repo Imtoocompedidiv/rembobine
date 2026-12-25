@@ -200,7 +200,12 @@ impl Machine {
 
     /// Translates for the guest, through the TLB. Accessed and dirty bits are
     /// left to software: a page fault is raised where they would be set.
-    pub(crate) fn translate(&mut self, context: usize, va: u64, access: Access) -> Result<u64, Trap> {
+    pub(crate) fn translate(
+        &mut self,
+        context: usize,
+        va: u64,
+        access: Access,
+    ) -> Result<u64, Trap> {
         let base = Tlb::base(access, context);
         let tag = va & PAGE_MASK | self.tlb.generation;
         let entry = self.tlb.entry(base, va);

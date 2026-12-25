@@ -10,8 +10,15 @@ pub enum Effect {
     Internal,
     /// An interrupt is taken instead of the instruction.
     Interrupt(u64),
-    Load { address: u64, size: u32 },
-    Store { address: u64, size: u32, value: u64 },
+    Load {
+        address: u64,
+        size: u32,
+    },
+    Store {
+        address: u64,
+        size: u32,
+        value: u64,
+    },
     /// Firmware call that sends a character to the console.
     Print(u8),
     /// Firmware call that asks for a typed character.
@@ -21,7 +28,9 @@ pub enum Effect {
     /// Another firmware call, by extension number.
     Firmware(u64),
     /// Linux system call.
-    SystemCall { number: u64 },
+    SystemCall {
+        number: u64,
+    },
     /// The hart is about to sleep.
     Sleep,
 }

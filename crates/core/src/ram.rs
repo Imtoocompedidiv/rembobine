@@ -26,7 +26,10 @@ unsafe impl Send for Ram {}
 
 impl Ram {
     pub fn new(bytes: usize) -> Ram {
-        assert!(bytes > 0 && bytes % PAGE_SIZE == 0, "RAM size must be a multiple of the page size");
+        assert!(
+            bytes > 0 && bytes % PAGE_SIZE == 0,
+            "RAM size must be a multiple of the page size"
+        );
         let layout = Self::layout(bytes);
         // SAFETY: the layout has a non-zero size.
         let base = unsafe { alloc_zeroed(layout) };

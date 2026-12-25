@@ -138,8 +138,8 @@ fn decode_wide(w: u32) -> Insn {
     let imm_b = (w as i32 >> 31 << 12)
         | ((w >> 7 & 1) << 11 | (w >> 25 & 63) << 5 | (w >> 8 & 15) << 1) as i32;
     let imm_u = (w & 0xffff_f000) as i32;
-    let imm_j = (w as i32 >> 31 << 20)
-        | (w & 0xff000 | (w >> 20 & 1) << 11 | (w >> 21 & 1023) << 1) as i32;
+    let imm_j =
+        (w as i32 >> 31 << 20) | (w & 0xff000 | (w >> 20 & 1) << 11 | (w >> 21 & 1023) << 1) as i32;
 
     let illegal = Insn::new(Op::Illegal, 0, 0, 0, w as i32);
     let i = |op| Insn::new(op, rd, rs1, 0, imm_i);
@@ -386,7 +386,8 @@ fn expand(c: u16) -> u32 {
             j_type(0, sext(imm, 12))
         }
         (1, f3 @ (6 | 7)) => {
-            let imm = bit(12) << 8 | bits(6, 5) << 6 | bit(2) << 5 | bits(11, 10) << 3 | bits(4, 3) << 1;
+            let imm =
+                bit(12) << 8 | bits(6, 5) << 6 | bit(2) << 5 | bits(11, 10) << 3 | bits(4, 3) << 1;
             b_type(f3 - 6, rs1p, 0, sext(imm, 9))
         }
 

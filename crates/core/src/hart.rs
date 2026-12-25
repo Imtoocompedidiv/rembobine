@@ -331,7 +331,9 @@ impl State {
             0x142 => self.scause,
             0x143 => self.stval,
             0x144 => self.pending() & self.mideleg,
-            0x180 if self.mode == Mode::Supervisor && self.mstatus & status::TVM != 0 => return None,
+            0x180 if self.mode == Mode::Supervisor && self.mstatus & status::TVM != 0 => {
+                return None
+            }
             0x180 => self.satp,
 
             0x300 => self.mstatus,
@@ -382,7 +384,9 @@ impl State {
                 self.mip = merge(self.mip, self.mideleg & SSIP);
                 effect = Effect::Context;
             }
-            0x180 if self.mode == Mode::Supervisor && self.mstatus & status::TVM != 0 => return None,
+            0x180 if self.mode == Mode::Supervisor && self.mstatus & status::TVM != 0 => {
+                return None
+            }
             // Bare and Sv39 only; other modes leave the register unchanged.
             // Address-space identifiers are not implemented.
             0x180 => {

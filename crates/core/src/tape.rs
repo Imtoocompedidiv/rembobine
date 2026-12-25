@@ -486,8 +486,7 @@ impl Tape {
             // Identical page numbers at both ends: nothing was written.
             let page = (pa - RAM_BASE) as usize / PAGE_SIZE;
             if let Some((t, i)) = self.snapshot_before(upper) {
-                let (low, high) =
-                    (&self.takes[take].snapshots[index], &self.takes[t].snapshots[i]);
+                let (low, high) = (&self.takes[take].snapshots[index], &self.takes[t].snapshots[i]);
                 let untouched = !self.store.differs(&low.image, &high.image, page);
                 if high.state.steps == upper && untouched {
                     return Progress::Searching(lower);

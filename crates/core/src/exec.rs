@@ -180,18 +180,19 @@ impl Machine {
                         const SIZE: usize = std::mem::size_of::<$ty>();
                         let va = rs1!().wrapping_add(imm!());
                         let entry = self.tlb.entry(read_base, va);
-                        let value = if va & (PAGE_MASK | (SIZE as u64 - 1)) | generation == entry.fast {
-                            let host = entry.host.wrapping_add(va as usize) as *const $ty;
-                            // SAFETY: a fast tag is only set on entries whose
-                            // `host` leads to a page of guest RAM. The access
-                            // is aligned, hence within that page.
-                            <$ty>::from_le(unsafe { host.read() })
-                        } else {
-                            match self.load_slow(data, va, SIZE) {
-                                Ok(value) => value as $ty,
-                                Err(trap) => trap!(trap),
-                            }
-                        };
+                        let value =
+                            if va & (PAGE_MASK | (SIZE as u64 - 1)) | generation == entry.fast {
+                                let host = entry.host.wrapping_add(va as usize) as *const $ty;
+                                // SAFETY: a fast tag is only set on entries whose
+                                // `host` leads to a page of guest RAM. The access
+                                // is aligned, hence within that page.
+                                <$ty>::from_le(unsafe { host.read() })
+                            } else {
+                                match self.load_slow(data, va, SIZE) {
+                                    Ok(value) => value as $ty,
+                                    Err(trap) => trap!(trap),
+                                }
+                            };
                         set!(value as $via as u64);
                     }};
                 }

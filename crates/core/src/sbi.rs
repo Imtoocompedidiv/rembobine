@@ -41,9 +41,7 @@ impl Machine {
                 self.sent.push(Sent { step: self.state.steps, byte: a0 as u8 });
                 Some(0)
             }
-            extension::GETCHAR => {
-                Some(self.state.input.pop_front().map_or(-1, |byte| byte as i64))
-            }
+            extension::GETCHAR => Some(self.state.input.pop_front().map_or(-1, |byte| byte as i64)),
             extension::SHUTDOWN => {
                 self.state.halted = Some(Halt::PowerOff);
                 Some(0)
@@ -56,7 +54,7 @@ impl Machine {
         }
 
         let (error, value) = match (extension, function) {
-            (extension::BASE, 0) => (0, 2 << 24), // specification 2.0
+            (extension::BASE, 0) => (0, 2 << 24),     // specification 2.0
             (extension::BASE, 1) => (0, 0x7265_6d62), // implementation: "remb"
             (extension::BASE, 2) => (0, 1),
             (extension::BASE, 3) => {

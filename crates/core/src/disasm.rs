@@ -13,7 +13,11 @@ pub const REGISTER_NAMES: [&str; 32] = [
 
 /// Register behind a decoded field; the sink is `zero` again.
 fn reg(index: usize) -> &'static str {
-    if index == SINK as usize { "zero" } else { REGISTER_NAMES[index] }
+    if index == SINK as usize {
+        "zero"
+    } else {
+        REGISTER_NAMES[index]
+    }
 }
 
 pub struct Text {

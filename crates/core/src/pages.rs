@@ -158,15 +158,12 @@ impl PageStore {
 
     /// Indexes of the pages that differ between two images.
     pub fn changes<'a>(&'a self, a: &'a Image, b: &'a Image) -> impl Iterator<Item = usize> + 'a {
-        a.blocks
-            .iter()
-            .zip(&b.blocks)
-            .enumerate()
-            .filter(|(_, (a, b))| a != b)
-            .flat_map(move |(slot, (&a, &b))| {
+        a.blocks.iter().zip(&b.blocks).enumerate().filter(|(_, (a, b))| a != b).flat_map(
+            move |(slot, (&a, &b))| {
                 let (a, b) = (&self.blocks[a as usize].pages, &self.blocks[b as usize].pages);
                 (0..BLOCK).filter(move |&i| a[i] != b[i]).map(move |i| slot * BLOCK + i)
-            })
+            },
+        )
     }
 }
 

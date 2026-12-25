@@ -115,7 +115,9 @@ impl Program {
             .collect();
         let mut found: Vec<(u64, u64, bool, String)> = Vec::new();
         for symbol in elf.symbols() {
-            let (Ok(name), Some(section)) = (symbol.name(), symbol.section_index()) else { continue };
+            let (Ok(name), Some(section)) = (symbol.name(), symbol.section_index()) else {
+                continue;
+            };
             // Local labels and the markers of the mapping symbols.
             if name.is_empty() || name.starts_with(['.', '$']) || name.starts_with("__UNIQUE_ID") {
                 continue;
@@ -377,7 +379,11 @@ fn source_path(comp_dir: &str, dir: &str, name: &str) -> String {
         Some(root) => {
             let project = parts[root].split('-').next().unwrap_or_default();
             let path = parts[root + 1..].join("/");
-            if project == "linux" { path } else { format!("{project}/{path}") }
+            if project == "linux" {
+                path
+            } else {
+                format!("{project}/{path}")
+            }
         }
         None => match parts[..] {
             // The example programs, compiled from guest/programs.
