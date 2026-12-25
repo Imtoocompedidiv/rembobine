@@ -98,7 +98,11 @@ stage_musl() {
 stage_busybox() {
 	cd "$busybox"
 	make mrproper >/dev/null
-	KCONFIG_ALLCONFIG="$here/busybox.config" make allnoconfig >/dev/null
+	make allnoconfig >/dev/null
+	sed -n 's/^\(CONFIG_[A-Z0-9_]*\)=.*/\1/p' "$here/busybox.config" > wanted
+	grep -vwFf wanted .config > kept
+	cat kept "$here/busybox.config" > .config
+	yes '' | make oldconfig >/dev/null || true
 	check_config "$here/busybox.config" .config
 	make -j"$jobs" CROSS_COMPILE="$work/bin/rv-musl-" CONFIG_EXTRA_CFLAGS="$debug_flags $map_flags" \
 		SKIP_STRIP=n busybox busybox.links

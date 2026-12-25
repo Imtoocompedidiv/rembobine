@@ -25,6 +25,10 @@ jobs:
           sudo apt-get install -qy --no-install-recommends \
             gcc-riscv64-linux-gnu libc6-dev-riscv64-cross gcc-riscv64-unknown-elf \
             flex bison bc libelf-dev libssl-dev cpio rsync xz-utils
+      - uses: actions/cache@v4
+        with:
+          path: guest/work/dl
+          key: sources-${{ hashFiles('guest/versions.env') }}
       - name: Build
         run: guest/build.sh
       - uses: actions/upload-artifact@v4
