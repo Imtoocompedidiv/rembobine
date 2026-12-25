@@ -178,9 +178,12 @@ stage_tests() {
 	cd "$work/riscv-tests/isa"
 	# Only the extensions this machine has. `rv64ui` and friends hold a -p-
 	# (physical) and a -v- (Sv39, user mode) variant of each test.
-	local suite
+	# The compiler comes without a C library; the virtual memory environment
+	# only wants the declarations of string.h.
+	local suite options="-static -mcmodel=medany -fvisibility=hidden -nostdlib -nostartfiles"
 	for suite in rv64ui rv64um rv64ua rv64uc rv64si rv64mi; do
-		make -j"$jobs" XLEN=64 RISCV_PREFIX=riscv64-unknown-elf- "$suite" >/dev/null
+		make -j"$jobs" XLEN=64 RISCV_PREFIX=riscv64-unknown-elf- \
+			RISCV_GCC_OPTS="$options -isystem $work/sysroot/include" "$suite" >/dev/null
 	done
 }
 
@@ -224,7 +227,7 @@ stage_collect() {
 
 mkdir -p "$work"
 if [ $# = 0 ]; then
-	set -- fetch toolchain musl busybox programs initramfs kernel tests collect
+	set -- fetch toolchain musl tests busybox programs initramfs kernel collect
 fi
 for stage; do
 	echo "== $stage"
