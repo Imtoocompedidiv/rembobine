@@ -25,7 +25,16 @@ jobs:
           sudo apt-get install -qy --no-install-recommends \
             gcc-riscv64-linux-gnu libc6-dev-riscv64-cross gcc-riscv64-unknown-elf \
             flex bison bc libelf-dev libssl-dev cpio rsync xz-utils
-      - uses: actions/cache@v4
+      # Saved at once, so that a failed build does not fetch everything again.
+      - id: sources
+        uses: actions/cache/restore@v4
+        with:
+          path: guest/work/dl
+          key: sources-${{ hashFiles('guest/versions.env') }}
+      - name: Sources
+        run: guest/build.sh fetch
+      - if: steps.sources.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
         with:
           path: guest/work/dl
           key: sources-${{ hashFiles('guest/versions.env') }}
