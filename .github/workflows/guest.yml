@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Toolchains
         run: |
           sudo apt-get update -q
@@ -27,20 +27,20 @@ jobs:
             flex bison bc libelf-dev libssl-dev cpio rsync xz-utils
       # Saved at once, so that a failed build does not fetch everything again.
       - id: sources
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: guest/work/dl
           key: sources-${{ hashFiles('guest/versions.env') }}
       - name: Sources
         run: guest/build.sh fetch
       - if: steps.sources.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: guest/work/dl
           key: sources-${{ hashFiles('guest/versions.env') }}
       - name: Build
         run: guest/build.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: guest
           path: |

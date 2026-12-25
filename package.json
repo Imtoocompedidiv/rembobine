@@ -9,7 +9,8 @@
     "build": "cargo build --release -p rembobine-wasm --target wasm32-unknown-unknown && node tools/copy-wasm.mjs",
     "serve": "node tools/serve.mjs",
     "test": "node --test tests/terminal.test.mjs tests/link.test.mjs tests/wasm.test.mjs",
-    "test:browser": "node --test tests/browser.test.mjs"
+    "test:browser": "node --test tests/browser.test.mjs",
+    "bench": "node tools/bench.mjs"
   },
   "devDependencies": {
     "playwright-core": "^1.58.0"
