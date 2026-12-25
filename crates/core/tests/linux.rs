@@ -7,8 +7,8 @@
 #[path = "common/rng.rs"]
 mod rng;
 
-use rembobine::isa::Op;
 use rembobine::effect::{next_effect, Effect};
+use rembobine::isa::Op;
 use rembobine::symbols::Symbols;
 use rembobine::unwind::{call_stack, current_process, names, Entered};
 use rembobine::{Linux, Machine, Query, Stop, Tape, COMMAND_LINE, RAM_BYTES};
