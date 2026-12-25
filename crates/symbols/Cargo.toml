@@ -1,0 +1,14 @@
+[package]
+name = "rembobine-symbols"
+description = "Packs ELF symbols and DWARF line tables into the compact file the page loads"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# A build tool: it may use the usual libraries, unlike the machine itself.
+[dependencies]
+rembobine = { path = "../core" }
+gimli = { version = "0.34", default-features = false, features = ["read", "std"] }
+object = { version = "0.41", default-features = false, features = ["read", "std", "elf"] }

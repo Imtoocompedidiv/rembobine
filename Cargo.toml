@@ -1,0 +1,22 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/cli", "crates/wasm", "crates/symbols"]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+repository = "https://github.com/Imtoocompedidiv/rembobine"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = false
+
+# Tests replay hundreds of millions of guest instructions.
+[profile.test]
+opt-level = 3
+debug-assertions = true

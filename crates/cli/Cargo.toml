@@ -1,0 +1,15 @@
+[package]
+name = "rembobine-cli"
+description = "Runs the rembobine machine natively: boot, tests, measurements"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "rembobine"
+path = "src/main.rs"
+
+[dependencies]
+rembobine = { path = "../core" }

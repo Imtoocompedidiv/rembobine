@@ -1,0 +1,11 @@
+[package]
+name = "rembobine"
+description = "A deterministic RV64IMAC machine that can run backwards"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# No dependencies, by design.
+[dependencies]
