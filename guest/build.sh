@@ -65,7 +65,7 @@ stage_toolchain() {
 	#!/bin/sh
 	link=1
 	for arg; do
-		case \$arg in -c|-S|-E|-M|-MM) link=0 ;; esac
+		case \$arg in -c|-S|-E|-M|-MM|-r|-Wl,-r|-nostdlib) link=0 ;; esac
 	done
 	flags="$arch_flags -nostdinc -isystem $sysroot/include -isystem $gccinc"
 	if [ \$link = 0 ]; then
