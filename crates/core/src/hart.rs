@@ -74,6 +74,9 @@ pub mod status {
     pub const S_VISIBLE: u64 = S_WRITABLE | 3 << 32;
 }
 
+/// Physical page number in `satp` and in page table entries.
+pub(crate) const PPN_MASK: u64 = (1 << 44) - 1;
+
 pub const SSIP: u64 = 1 << 1;
 pub const STIP: u64 = 1 << 5;
 const SEIP: u64 = 1 << 9;
@@ -384,7 +387,7 @@ impl State {
             // Address-space identifiers are not implemented.
             0x180 => {
                 if matches!(v >> 60, 0 | 8) {
-                    self.satp = v & (0xf << 60 | (1 << 44) - 1);
+                    self.satp = v & (0xf << 60 | PPN_MASK);
                     effect = Effect::Translation;
                 }
             }

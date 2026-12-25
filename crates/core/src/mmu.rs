@@ -14,7 +14,7 @@
 //!   code, watched addresses). Host-side events clear `fast` alone.
 
 use crate::code::Stored;
-use crate::hart::{cause, status, Mode, State, Trap};
+use crate::hart::{cause, status, Mode, State, Trap, PPN_MASK};
 use crate::isa::{decode, Insn};
 use crate::machine::Machine;
 use crate::ram::{PAGE_MASK, PAGE_SIZE, RAM_BASE};
@@ -174,14 +174,14 @@ impl Machine {
         if (va as i64) << 25 >> 25 != va as i64 {
             return None;
         }
-        let mut table = (self.state.satp & (1 << 44) - 1) << 12;
+        let mut table = (self.state.satp & PPN_MASK) << 12;
         for level in (0..3).rev() {
             let index = va >> (12 + 9 * level) & 511;
             let pte = self.ram.read(self.ram.offset(table + index * 8, 8)?, 8);
             if pte & V == 0 || pte & (R | W) == W || pte & RESERVED != 0 {
                 return None;
             }
-            let ppn = pte >> 10 & (1 << 44) - 1;
+            let ppn = pte >> 10 & PPN_MASK;
             if pte & (R | X) != 0 {
                 let low = (1u64 << (9 * level)) - 1;
                 if ppn & low != 0 {

@@ -4,13 +4,14 @@
 //!     node tools/fetch-guest.mjs
 //!     cargo test --release -p rembobine --test linux -- --ignored
 
-mod common;
+#[path = "common/rng.rs"]
+mod rng;
 
-use common::Rng;
 use rembobine::effect::{next_effect, Effect};
 use rembobine::symbols::Symbols;
 use rembobine::unwind::{call_stack, current_process, names, Entered};
 use rembobine::{Linux, Machine, Query, Stop, Tape, COMMAND_LINE, RAM_BYTES};
+use rng::Rng;
 use std::path::PathBuf;
 
 const BUDGET: usize = 256 << 20;

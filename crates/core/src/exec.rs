@@ -330,12 +330,12 @@ impl Machine {
 
                     Op::Mul => set!(rs1!().wrapping_mul(rs2!())),
                     Op::Mulh => {
-                        set!((rs1!() as i64 as i128 * rs2!() as i64 as i128 >> 64) as u64)
+                        set!(((rs1!() as i64 as i128 * rs2!() as i64 as i128) >> 64) as u64)
                     }
                     Op::Mulhsu => {
-                        set!((rs1!() as i64 as i128 * rs2!() as i128 >> 64) as u64)
+                        set!(((rs1!() as i64 as i128 * rs2!() as i128) >> 64) as u64)
                     }
-                    Op::Mulhu => set!((rs1!() as u128 * rs2!() as u128 >> 64) as u64),
+                    Op::Mulhu => set!(((rs1!() as u128 * rs2!() as u128) >> 64) as u64),
                     Op::Div => {
                         let (a, b) = (rs1!() as i64, rs2!() as i64);
                         set!(if b == 0 { u64::MAX } else { a.wrapping_div(b) as u64 })

@@ -3,7 +3,8 @@
 
 mod common;
 
-use common::{program, Rng, DATA, DATA_SIZE};
+use common::{program, DATA, DATA_SIZE};
+use common::rng::Rng;
 use rembobine::isa::Op;
 use rembobine::{Machine, Query, Sent, Tape, EPOCH};
 use std::collections::HashMap;

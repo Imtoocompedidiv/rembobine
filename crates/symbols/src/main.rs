@@ -301,7 +301,7 @@ impl Program {
         for &(start, next_file, next_line) in &self.lines {
             // The end of a stretch keeps the file and line of what precedes.
             let changed = next_file != file && next_line != 0;
-            uint(out, start.wrapping_sub(at) / 2 << 1 | changed as u64);
+            uint(out, (start.wrapping_sub(at) / 2) << 1 | changed as u64);
             if changed {
                 uint(out, next_file as u64);
                 file = next_file;
