@@ -104,10 +104,11 @@ pub fn program(seed: u64) -> Machine {
     }
     for page in 0..2 {
         a.li(5, BEHIND + page * 0x1000 + FUNCTION as u64);
-        // It adds 1 or 3 and returns to x8.
+        // It adds 1 or 3 and returns to x8. What changes comes second: the
+        // instruction a page is entered by is decoded again after a restore.
         let registers = CALLED_REG << 15 | CALLED_REG << 7;
         let add = 0x0010_0013 | page << 21 | registers as u64;
-        for (at, word) in [(0, add), (4, 0x0004_0067)] {
+        for (at, word) in [(0, 0x13), (4, add), (8, 0x0004_0067)] {
             a.li(6, word);
             a.store(2, 6, at, 5);
         }
@@ -217,6 +218,11 @@ pub fn program(seed: u64) -> Machine {
                 a.i(6, PATCH_REG, 5, 10, 0x03);
                 a.i(1 << 6, 10, 4, 10, 0x13);
                 a.store(1, 10, 6, PATCH_REG);
+                // And a function that is called all along the loop.
+                a.li(8, BEHIND + FUNCTION as u64);
+                a.i(6, 8, 5, 10, 0x03);
+                a.i(1 << 6, 10, 4, 10, 0x13);
+                a.store(1, 10, 6, 8);
             }
             450 => {
                 a.addi(17, 0, 2);
