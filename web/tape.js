@@ -1,10 +1,12 @@
 // The whole life of the machine as a strip of tape. Its height at any point is
 // the memory written there; the light part is the share of ordinary programs,
-// the dark part the kernel's. Takes that left the current one lie below it.
+// the dark part the kernel's. Above it, what was typed is noted where it was
+// typed; takes that left the current one lie below.
 
 const LANE = 12;
 const LANES = 4;
 const EDGE = 16;
+const NOTES = 16;
 // Blank tape shown when the machine starts, in steps.
 const SHORTEST = 24e6;
 
@@ -22,6 +24,7 @@ export class Tape {
     this.takes = [{ start: 0, end: 0 }];
     this.current = 0;
     this.typed = [];
+    this.notes = [];
     this.step = 0;
     this.end = 0;
     this.epoch = 1;
@@ -36,7 +39,8 @@ export class Tape {
     this.takes = takes.takes;
     this.current = current;
     this.epoch = takes.epoch;
-    this.typed = typed;
+    this.typed = typed.steps;
+    this.notes = notes(typed);
     this.end = end;
     const known = this.epochs[current] ?? [];
     known.length = activity.from * 2;
@@ -89,7 +93,7 @@ export class Tape {
     const BAND = this.band;
     const lanes = this.lanes();
     this.laneList = lanes;
-    const height = BAND + 14 + (lanes.length ? lanes.length * LANE + 2 : 0);
+    const height = NOTES + BAND + 14 + (lanes.length ? lanes.length * LANE + 2 : 0);
     const ratio = devicePixelRatio || 1;
     if (canvas.width !== Math.round(this.width * ratio) || canvas.height !== Math.round(height * ratio)) {
       canvas.width = Math.round(this.width * ratio);
@@ -102,7 +106,7 @@ export class Tape {
     paint.setTransform(ratio, 0, 0, ratio, 0, 0);
     paint.clearRect(0, 0, this.width, height);
 
-    const top = 8;
+    const top = NOTES + 8;
     const endX = this.x(this.end);
     // Blank tape first, then what has been recorded.
     paint.fillStyle = colour('--tape-blank');
@@ -133,6 +137,7 @@ export class Tape {
     // What was typed.
     paint.fillStyle = colour('--typed');
     for (const step of this.typed) paint.fillRect(Math.round(this.x(step)), top, 1, 7);
+    this.drawNotes(paint, colour('--typed'));
 
     lanes.forEach((lane, i) => {
       const y = top + BAND + 6 + i * LANE;
@@ -150,12 +155,28 @@ export class Tape {
       paint.fillRect(Math.round(this.x(this.pointer)), top - 4, 1, BAND + 8);
     }
     paint.fillStyle = colour('--head');
-    paint.fillRect(headX - 1, 0, 2, BAND + 14);
+    paint.fillRect(headX - 1, NOTES, 2, BAND + 14);
     paint.beginPath();
-    paint.moveTo(headX - 7, 0);
-    paint.lineTo(headX + 7, 0);
-    paint.lineTo(headX, 9);
+    paint.moveTo(headX - 7, NOTES);
+    paint.lineTo(headX + 7, NOTES);
+    paint.lineTo(headX, NOTES + 9);
     paint.fill();
+  }
+
+  // Commands above the tape, except where they would run into one another.
+  drawNotes(paint, colour) {
+    paint.font = `400 13px ${getComputedStyle(this.element).fontFamily}`;
+    paint.fillStyle = colour;
+    let free = 0;
+    this.written = [];
+    for (const { step, text } of this.notes) {
+      const { width } = paint.measureText(text);
+      const x = Math.min(this.x(step), this.width - EDGE - width);
+      if (x < free) continue;
+      paint.fillText(text, x, NOTES - 4);
+      this.written.push({ step, from: x, to: x + width });
+      free = x + width + 14;
+    }
   }
 
   drawActivity(paint, top, kernel, user) {
@@ -196,10 +217,13 @@ export class Tape {
     const box = this.element.getBoundingClientRect();
     const x = event.clientX - box.left;
     const y = event.clientY - box.top;
+    const note = y < NOTES && this.written.find((n) => x >= n.from && x <= n.to);
+    if (note) return { take: this.current, step: note.step };
     const step = Math.round(((x - EDGE) / (this.width - 2 * EDGE)) * this.span);
-    const lane = this.laneList?.[Math.floor((y - 8 - this.band - 4) / LANE)];
+    const lanesAt = NOTES + 8 + this.band + 4;
+    const lane = this.laneList?.[Math.floor((y - lanesAt) / LANE)];
     const other = lane?.find((s) => step >= s.from - this.span / 100 && step <= s.to + this.span / 100);
-    const take = y > 8 + this.band + 4 && other ? other.take : this.current;
+    const take = other ? other.take : this.current;
     const end = this.takes[take].end;
     return { take, step: Math.max(0, Math.min(end, step)) };
   }
@@ -233,4 +257,23 @@ export class Tape {
       if (dragging === null) stop();
     });
   }
+}
+
+// The commands typed so far, each with the step of its first character.
+function notes({ steps, bytes }) {
+  const found = [];
+  let text = '';
+  let from = 0;
+  bytes.forEach((byte, i) => {
+    if (byte === 13) {
+      if (text.trim()) found.push({ step: from, text: text.trim() });
+      text = '';
+      return;
+    }
+    if (!text) from = steps[i];
+    if (byte === 127) text = text.slice(0, -1);
+    else if (byte >= 32 && byte < 127) text += String.fromCharCode(byte);
+  });
+  if (text.trim()) found.push({ step: from, text: text.trim() });
+  return found;
 }

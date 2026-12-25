@@ -134,7 +134,12 @@ export class Inspector {
     if (!rows.length) rows.push(h('p', { class: 'empty' }, t.noCode));
     list.replaceChildren(...rows.filter(Boolean));
     const here = list.querySelector('.here');
-    if (here) list.scrollTop = here.offsetTop - list.clientHeight / 2 + here.offsetHeight;
+    if (here) {
+      // Centred, but starting on a whole row under the name of its source line.
+      const wanted = here.offsetTop - list.clientHeight / 2;
+      const first = [...list.querySelectorAll('.insn')].find((row) => row.offsetTop >= wanted);
+      list.scrollTop = first.offsetTop - 26;
+    }
 
     const set = code.filter((line) => line.breakpoint).length || this.breakpoints;
     byId('breakpoints').replaceChildren(
@@ -147,7 +152,8 @@ export class Inspector {
 
   // What the registers named by the present instruction hold.
   operandValues({ mnemonic, operands }) {
-    const named = mnemonic === 'ecall' ? ['a7', 'a0', 'a1', 'a2'] : operands.match(/\b[ast]\d+\b|\b(ra|sp|gp|tp)\b/g);
+    const calls = this.instant.effect.kind === 'syscall' ? ['a7', 'a0', 'a1', 'a2'] : ['a7', 'a0'];
+    const named = mnemonic === 'ecall' ? calls : operands.match(/\b[ast]\d+\b|\b(ra|sp|gp|tp)\b/g);
     const values = [...new Set(named)].map((name) => {
       const register = this.instant.registers.find((r) => r.name === name);
       return `${name} = ${register.symbol ? symbolName(register) : shortValue(register.value)}`;
@@ -302,10 +308,11 @@ export class Inspector {
     this.window = window;
     const base = BigInt(`0x${window.address}`);
     const lines = [];
-    for (let at = 0; at < window.bytes.length; at += 16) {
-      const bytes = window.bytes.slice(at, at + 16);
+    this.perLine = this.memoryBytes.clientWidth < 500 ? 8 : 16;
+    for (let at = 0; at < window.bytes.length; at += this.perLine) {
+      const bytes = window.bytes.slice(at, at + this.perLine);
       lines.push(
-        h('span', { class: 'address' }, (base + BigInt(at)).toString(16)),
+        h('span', { class: 'address' }, (base + BigInt(at)).toString(16).padStart(6, '0').slice(-6)),
         h(
           'span',
           { class: 'hex' },
@@ -354,7 +361,7 @@ export class Inspector {
   }
 
   moveByte(event) {
-    const by = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -16, ArrowDown: 16 }[event.key];
+    const by = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -this.perLine, ArrowDown: this.perLine }[event.key];
     const buttons = [...this.memoryBytes.querySelectorAll('button')];
     const at = buttons.indexOf(document.activeElement);
     if (!by || at < 0 || !buttons[at + by]) return;

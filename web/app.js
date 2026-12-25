@@ -353,7 +353,7 @@ const transport = {
     search({ kind: 'breakpoint', a: 0 }, () => t.arrivals.breakpoint, t.arrivals.noBreakpoint),
   previousCharacter: () => goTo(terminal.steps[terminal.sentBefore(here()) - 1], { keep: false }),
   stepBack: () => goTo(here() - 1, { keep: false }),
-  pause: async () => arrived(await ask(machine.mode === 'live' || machine.mode === 'play' ? 'pause' : 'pause')),
+  pause: async () => arrived(await ask('pause')),
   play: () => playAgain(),
   stepForward: () => goTo(here() + 1, { keep: false }),
   nextCharacter: () => goTo(nextCharacter(), { keep: false }),

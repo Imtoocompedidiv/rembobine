@@ -9,7 +9,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync, gzipSync } from 'node:zlib';
@@ -59,6 +59,7 @@ for (const name of FILES) {
 }
 
 for (const name of ['elf.tar.xz', 'riscv-tests.tar.xz']) {
+  rmSync(join(guest, name.replace('.tar.xz', '')), { recursive: true, force: true });
   execFileSync('tar', ['-xJf', name], { cwd: guest, stdio: 'inherit' });
 }
 

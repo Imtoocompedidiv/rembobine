@@ -184,7 +184,7 @@ function report() {
   // The last epoch may have been incomplete.
   const from = Math.max(0, (reported.epochs[take] ?? 0) - 1);
   const activity = { from, bytes: machine.activity(take, from) };
-  const typed = machine.typed().steps;
+  const typed = machine.typed();
   postMessage({
     type: 'position',
     mode,
